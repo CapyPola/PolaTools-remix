@@ -5,6 +5,7 @@ export interface HolidayInfo {
   shortName: string;   // Compact label for tight monthly cells (2-3 chars)
   category: HolidayCategory;
   isStatutoryHolidayRange: boolean; // True for official China statutory holiday days-off (for circle marking)
+  isCommemorative?: boolean;        // True for commemorative/observance days rather than festivals
 }
 
 export interface HolidayFilterOptions {
@@ -129,15 +130,15 @@ const SOLAR_STATUTORY_DAYS: Record<string, [string, string]> = {
   '10-1': ['国庆节', '国庆'],
 };
 
-// Common fixed Chinese commemorative & international calendar days
-const SOLAR_INTERNATIONAL_DAYS: Record<string, [string, string]> = {
+// Common fixed Chinese commemorative & international calendar days: [name, shortName, isCommemorative?]
+const SOLAR_INTERNATIONAL_DAYS: Record<string, [string, string, boolean?]> = {
   '2-14': ['情人节', '情人节'],
   '3-8': ['妇女节', '妇女节'],
   '3-12': ['植树节', '植树节'],
   '3-14': ['白色情人节', '白情人'],
-  '3-15': ['消费者日', '消费日'],
+  '3-15': ['消费者日', '消费日', true],
   '4-1': ['愚人节', '愚人节'],
-  '4-22': ['世界地球日', '地球日'],
+  '4-22': ['世界地球日', '地球日', true],
   '5-4': ['青年节', '青年节'],
   '5-12': ['护士节', '护士节'],
   '6-1': ['儿童节', '儿童节'],
@@ -148,8 +149,8 @@ const SOLAR_INTERNATIONAL_DAYS: Record<string, [string, string]> = {
   '11-1': ['万圣节', '万圣节'],
   '11-8': ['记者节', '记者节'],
   '11-11': ['光棍节', '双十一'],
-  '12-4': ['宪法日', '宪法日'],
-  '12-13': ['国家公祭日', '公祭日'],
+  '12-4': ['宪法日', '宪法日', true],
+  '12-13': ['国家公祭日', '公祭日', true],
   '12-24': ['平安夜', '平安夜'],
   '12-25': ['圣诞节', '圣诞节'],
 };
@@ -241,8 +242,14 @@ export function getDateHolidayLabel(
       return { name: '感恩节', shortName: '感恩节', category: 'international', isStatutoryHolidayRange: isStatRange };
     }
     if (SOLAR_INTERNATIONAL_DAYS[solarKey]) {
-      const [name, shortName] = SOLAR_INTERNATIONAL_DAYS[solarKey];
-      return { name, shortName, category: 'international', isStatutoryHolidayRange: isStatRange };
+      const [name, shortName, isCommemorative] = SOLAR_INTERNATIONAL_DAYS[solarKey];
+      return {
+        name,
+        shortName,
+        category: 'international',
+        isStatutoryHolidayRange: isStatRange,
+        isCommemorative: Boolean(isCommemorative),
+      };
     }
   }
 

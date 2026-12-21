@@ -36,7 +36,10 @@ import {
   GripVertical,
   LayoutGrid,
   Plus,
-  FileText
+  FileText,
+  Bold,
+  Italic,
+  Underline
 } from 'lucide-react';
 import {
   VaultItem,
@@ -287,13 +290,19 @@ interface CalendarStyleState {
 
   // Independent Title / Header typography
   headerScale: number; // 0.5..2.0
-  headerLetterSpacing: number; // -2..16 (in u units)
-  headerLineHeight: number; // 0.8..2.2
+  headerLetterSpacing: number; // -12..18 (in u units)
+  headerLineHeight: number; // 0.45..2.4
+  headerBold?: boolean;
+  headerItalic?: boolean;
+  headerUnderline?: boolean;
 
   // Independent Body / Dates typography
   bodyScale: number; // 0.5..2.0
-  bodyLetterSpacing: number; // -2..16 (in u units)
-  bodyLineHeight: number; // 0.9..2.4
+  bodyLetterSpacing: number; // -10..18 (in u units)
+  bodyLineHeight: number; // 0.55..2.6
+  bodyBold?: boolean;
+  bodyItalic?: boolean;
+  bodyUnderline?: boolean;
 
   // Monthly-only settings
   layout: LayoutStyle;
@@ -338,6 +347,9 @@ interface CalendarStyleState {
   showHolidayLabels?: boolean;
   showLunarDates?: boolean;
   subLabelFontFamily?: string;
+  subLabelBold?: boolean;
+  subLabelItalic?: boolean;
+  subLabelUnderline?: boolean;
   excludedSubLabelDates?: string[];
   holidayIncludeStatutory?: boolean;
   holidayIncludeTraditional?: boolean;
@@ -3220,13 +3232,13 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           : null;
       const getSubLabelColor = (sub: DateSubLabel, isMarked: boolean): string => {
         if (sub.kind === 'holiday' && sub.holiday) {
-          if (sub.holiday.category === 'statutory' || isMarked) return hexToRgba(markColor, 0.92);
-          if (sub.holiday.category === 'traditional') return hexToRgba(style.accentColor, 0.85);
-          return hexToRgba(style.textColor, 0.65);
+          if (sub.holiday.category === 'statutory' || isMarked) return markColor;
+          if (sub.holiday.isCommemorative) return style.textColor;
+          return style.accentColor;
         }
         return sub.isFirstOfLunarMonth
-          ? hexToRgba(style.accentColor, 0.84)
-          : hexToRgba(style.textColor, 0.56);
+          ? style.accentColor
+          : style.textColor;
       };
       const getDateMarkInfo = (yNum: number, mNum: number, dNum: number) => {
         const key = toIsoDateKey(yNum, mNum, dNum);
@@ -3276,6 +3288,50 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       };
       try {
 
+      const mkFont = (
+        sizePx: number,
+        family: string,
+        baseWeight: number,
+        boldOpt?: boolean,
+        italicOpt?: boolean
+      ) => {
+        const w = boldOpt === true ? Math.max(700, baseWeight) : boldOpt === false ? 400 : baseWeight;
+        const prefix = italicOpt ? 'italic ' : '';
+        return `${prefix}${w} ${sizePx}px ${family}`;
+      };
+      const drawStyledText = (
+        text: string,
+        x: number,
+        y: number,
+        spacing: number,
+        align: CanvasTextAlign = 'left',
+        underline?: boolean
+      ) => {
+        const w = drawTrackedText(ctx, text, x, y, spacing, align);
+        if (underline && text && w > 0) {
+          const m = ctx.font.match(/(\d+(?:\.\d+)?)px/);
+          const fs = m ? parseFloat(m[1]) : 16;
+          let sx = x;
+          if (align === 'center') sx = x - w / 2;
+          else if (align === 'right' || align === 'end') sx = x - w;
+          const uy = y + fs * 0.44;
+          ctx.save();
+          ctx.globalAlpha = ctx.globalAlpha * textOpacity;
+          const strokeCol = typeof ctx.fillStyle === 'string'
+            ? adjustCssColorSaturation(ctx.fillStyle, textSaturation)
+            : style.accentColor;
+          ctx.strokeStyle = strokeCol;
+          ctx.lineWidth = Math.max(1, fs * 0.065);
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(sx, uy);
+          ctx.lineTo(sx + w, uy);
+          ctx.stroke();
+          ctx.restore();
+        }
+        return w;
+      };
+
       let boxLeft = calAnchorX;
       let boxTop = calAnchorY;
       let boxW = 0;
@@ -3304,8 +3360,8 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
 
         if (style.dailyPreset === 'polaroid_left') {
           // Reference Image 1: Big day number on left + stacked weekday & /MM/YYYY on right
-          const numFont = `400 ${Math.round(108 * hSize)}px ${font}`;
-          const infoFont = `400 ${Math.round(28 * bSize)}px ${font}`;
+          const numFont = mkFont(Math.round(108 * hSize), font, 400, style.headerBold, style.headerItalic);
+          const infoFont = mkFont(Math.round(28 * bSize), font, 400, style.bodyBold, style.bodyItalic);
           ctx.font = numFont;
           const numW = measureTrackedText(ctx, dayStr, hSpacing);
           ctx.font = infoFont;
@@ -3319,7 +3375,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           const extraBottomGap = subLabelGap + subGap;
           let subLabelW = 0;
           if (dailySub) {
-            ctx.font = `500 ${Math.round(18 * bSize)}px ${subLabelFont}`;
+            ctx.font = mkFont(Math.round(18 * bSize), subLabelFont, 500, style.subLabelBold, style.subLabelItalic);
             subLabelW = measureTrackedText(ctx, dailySub.text, bSpacing * 0.5);
           }
 
@@ -3348,22 +3404,22 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
             ? (isColorLight(markColor) ? '#141416' : '#FFFFFF')
             : style.textColor;
           ctx.font = numFont;
-          drawTrackedText(ctx, dayStr, boxLeft, contentCY, hSpacing, 'left');
+          drawStyledText(dayStr, boxLeft, contentCY, hSpacing, 'left', style.headerUnderline);
 
           const infoX = boxLeft + numW + gap;
           const lineDelta = 17 * bSize * bLH;
           ctx.font = infoFont;
           ctx.fillStyle = isWk ? style.weekendColor : style.textColor;
-          drawTrackedText(ctx, weekdayStr, infoX, contentCY - lineDelta, bSpacing, 'left');
+          drawStyledText(weekdayStr, infoX, contentCY - lineDelta, bSpacing, 'left', style.bodyUnderline);
           ctx.fillStyle = hexToRgba(style.textColor, 0.85);
-          drawTrackedText(ctx, dateLineStr, infoX, contentCY + lineDelta, bSpacing, 'left');
+          drawStyledText(dateLineStr, infoX, contentCY + lineDelta, bSpacing, 'left', style.bodyUnderline);
 
           if (dailySub) {
             const subY = boxTop + boxH - subGap - 11 * bSize;
             const subFs = Math.round(18 * bSize);
             ctx.fillStyle = getSubLabelColor(dailySub, dailyMark.isMarked);
-            ctx.font = `500 ${subFs}px ${subLabelFont}`;
-            drawTrackedText(ctx, dailySub.text, boxLeft, subY, bSpacing * 0.5, 'left');
+            ctx.font = mkFont(subFs, subLabelFont, 500, style.subLabelBold, style.subLabelItalic);
+            drawStyledText(dailySub.text, boxLeft, subY, bSpacing * 0.5, 'left', style.subLabelUnderline);
             if (!options.highQuality && dailySub.kind === 'holiday') {
               const w = Math.max(subLabelW, measureTrackedText(ctx, dailySub.text, bSpacing * 0.5));
               subLabelHitBoxesRef.current.push({ dateKey: dailyMark.key, label: dailySub.text, x: boxLeft + w / 2, y: subY, w: w + 10 * u, h: subFs + 10 * u });
@@ -3372,14 +3428,14 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
 
           if (style.subtitle.trim()) {
             ctx.fillStyle = hexToRgba(style.textColor, 0.65);
-            ctx.font = `400 ${Math.round(20 * bSize)}px ${font}`;
-            drawTrackedText(ctx, style.subtitle.trim(), boxLeft, boxTop + boxH - 10 * bSize, bSpacing * 0.6, 'left');
+            ctx.font = mkFont(Math.round(20 * bSize), font, 400, style.bodyBold, style.bodyItalic);
+            drawStyledText(style.subtitle.trim(), boxLeft, boxTop + boxH - 10 * bSize, bSpacing * 0.6, 'left', style.bodyUnderline);
           }
         } else {
           // Reference Image 2: SATURDAY   7   MARCH
           // Visually center day number both horizontally (equal ink gap to weekday left & month right) and vertically by glyph ink bounds.
-          const numFont = `700 ${Math.round(78 * hSize)}px ${font}`;
-          const sideFont = `400 ${Math.round(28 * bSize)}px ${font}`;
+          const numFont = mkFont(Math.round(78 * hSize), font, 700, style.headerBold, style.headerItalic);
+          const sideFont = mkFont(Math.round(28 * bSize), font, 400, style.bodyBold, style.bodyItalic);
           const rightText = monthStrDaily;
 
           ctx.font = numFont;
@@ -3428,7 +3484,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
 
           ctx.font = sideFont;
           ctx.fillStyle = isWk ? style.weekendColor : style.textColor;
-          drawTrackedText(ctx, weekdayStr, leftStartX, leftY, bSpacing, 'left');
+          drawStyledText(weekdayStr, leftStartX, leftY, bSpacing, 'left', style.bodyUnderline);
 
           if (dailyMark.isMarked) {
             drawDateMarker(ctx, calAnchorX, contentCY, markR, markStyle, markColor, year * 10000 + month * 100 + day);
@@ -3437,18 +3493,18 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           ctx.fillStyle = dailyMark.isMarked && markStyle === 'fill'
             ? (isColorLight(markColor) ? '#141416' : '#FFFFFF')
             : style.accentColor;
-          drawTrackedText(ctx, dayStr, numStartX, numY, hSpacing, 'left');
+          drawStyledText(dayStr, numStartX, numY, hSpacing, 'left', style.headerUnderline);
 
           ctx.font = sideFont;
           ctx.fillStyle = style.textColor;
-          drawTrackedText(ctx, rightText, rightStartX, rightY, bSpacing, 'left');
+          drawStyledText(rightText, rightStartX, rightY, bSpacing, 'left', style.bodyUnderline);
 
           if (dailySub) {
             const subY = boxTop + boxH - subGap - 9 * bSize;
             const subFs = Math.round(17 * bSize);
             ctx.fillStyle = getSubLabelColor(dailySub, dailyMark.isMarked);
-            ctx.font = `500 ${subFs}px ${subLabelFont}`;
-            drawTrackedText(ctx, dailySub.text, boxLeft + boxW / 2, subY, bSpacing * 0.5, 'center');
+            ctx.font = mkFont(subFs, subLabelFont, 500, style.subLabelBold, style.subLabelItalic);
+            drawStyledText(dailySub.text, boxLeft + boxW / 2, subY, bSpacing * 0.5, 'center', style.subLabelUnderline);
             if (!options.highQuality && dailySub.kind === 'holiday') {
               const w = measureTrackedText(ctx, dailySub.text, bSpacing * 0.5);
               subLabelHitBoxesRef.current.push({ dateKey: dailyMark.key, label: dailySub.text, x: boxLeft + boxW / 2, y: subY, w: w + 10 * u, h: subFs + 10 * u });
@@ -3457,8 +3513,8 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
 
           if (style.subtitle.trim()) {
             ctx.fillStyle = hexToRgba(style.textColor, 0.65);
-            ctx.font = `400 ${Math.round(19 * bSize)}px ${font}`;
-            drawTrackedText(ctx, style.subtitle.trim(), boxLeft + boxW / 2, boxTop + boxH - 8 * bSize, bSpacing * 0.6, 'center');
+            ctx.font = mkFont(Math.round(19 * bSize), font, 400, style.bodyBold, style.bodyItalic);
+            drawStyledText(style.subtitle.trim(), boxLeft + boxW / 2, boxTop + boxH - 8 * bSize, bSpacing * 0.6, 'center', style.bodyUnderline);
           }
         }
       } else {
@@ -3478,7 +3534,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
               : MONTHS_EN[month - 1];
         const monthNumStr = String(month).padStart(2, '0');
 
-        const spreadFactor = 1 + Math.max(-0.15, Math.min(0.4, style.bodyLetterSpacing * 0.025));
+        const spreadFactor = 1 + Math.max(-0.35, Math.min(0.45, style.bodyLetterSpacing * 0.025));
 
         if (style.layout === 'strip') {
           boxW = Math.min(width * 0.92, 860 * bSize * spreadFactor);
@@ -3501,8 +3557,8 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           const headerStr = style.showYear
             ? `${style.lang === 'num_en' ? `${monthNumStr} · ${MONTHS_EN[month - 1]}` : monthText}  ${year}`
             : style.lang === 'num_en' ? `${monthNumStr} · ${MONTHS_EN[month - 1]}` : monthText;
-          ctx.font = `600 ${Math.round(28 * hSize)}px ${font}`;
-          drawTrackedText(ctx, headerStr, tx, headerY, hSpacing, style.align);
+          ctx.font = mkFont(Math.round(28 * hSize), font, 600, style.headerBold, style.headerItalic);
+          drawStyledText(headerStr, tx, headerY, hSpacing, style.align, style.headerUnderline);
 
           if (style.showDivider) {
             ctx.strokeStyle = hexToRgba(style.textColor, 0.25);
@@ -3532,14 +3588,14 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
               : style.highlightWeekend && wk
                 ? style.weekendColor
                 : style.textColor;
-            ctx.font = `${(wk && style.highlightWeekend) || info.isMarked ? '700' : '500'} ${Math.round(16 * bSize)}px ${font}`;
-            drawTrackedText(ctx, String(d), dx, dayY, bSpacing * 0.4, 'center');
+            ctx.font = mkFont(Math.round(16 * bSize), font, (wk && style.highlightWeekend) || info.isMarked ? 700 : 500, style.bodyBold, style.bodyItalic);
+            drawStyledText(String(d), dx, dayY, bSpacing * 0.4, 'center', style.bodyUnderline);
             if (subInfo) {
               const ly = dayY + 15.5 * bSize;
               const lfs = Math.max(6, Math.round(7.5 * bSize));
               ctx.fillStyle = getSubLabelColor(subInfo, info.isMarked);
-              ctx.font = `500 ${lfs}px ${subLabelFont}`;
-              drawTrackedText(ctx, subInfo.shortText.slice(0, 2), dx, ly, 0, 'center');
+              ctx.font = mkFont(lfs, subLabelFont, 500, style.subLabelBold, style.subLabelItalic);
+              drawStyledText(subInfo.shortText.slice(0, 2), dx, ly, 0, 'center', style.subLabelUnderline);
               if (!options.highQuality && subInfo.kind === 'holiday') {
                 subLabelHitBoxesRef.current.push({ dateKey: info.key, label: subInfo.text, x: dx, y: ly, w: Math.max(stepX * 0.95, 22 * u), h: Math.max(lfs + 8 * u, 16 * u) });
               }
@@ -3547,8 +3603,8 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           }
           if (style.subtitle.trim()) {
             ctx.fillStyle = hexToRgba(style.textColor, 0.65);
-            ctx.font = `400 ${Math.round(16 * bSize)}px ${font}`;
-            drawTrackedText(ctx, style.subtitle.trim(), tx, boxTop + boxH - 10 * bSize, bSpacing * 0.4, style.align);
+            ctx.font = mkFont(Math.round(16 * bSize), font, 400, style.bodyBold, style.bodyItalic);
+            drawStyledText(style.subtitle.trim(), tx, boxTop + boxH - 10 * bSize, bSpacing * 0.4, style.align, style.bodyUnderline);
           }
         } else if (style.layout === 'split') {
           boxW = Math.min(width * 0.9, 760 * bSize * spreadFactor);
@@ -3569,16 +3625,16 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           const rightW = boxW * 0.64;
 
           ctx.fillStyle = style.accentColor;
-          ctx.font = `700 ${Math.round(86 * hSize)}px ${font}`;
-          drawTrackedText(ctx, monthNumStr, boxLeft, calAnchorY - 14 * hSize * hLH, hSpacing, 'left');
+          ctx.font = mkFont(Math.round(86 * hSize), font, 700, style.headerBold, style.headerItalic);
+          drawStyledText(monthNumStr, boxLeft, calAnchorY - 14 * hSize * hLH, hSpacing, 'left', style.headerUnderline);
 
           ctx.fillStyle = style.textColor;
-          ctx.font = `600 ${Math.round(20 * hSize)}px ${font}`;
-          drawTrackedText(ctx, style.lang === 'zh' ? `${month}月` : MONTHS_EN_SHORT[month - 1], boxLeft + 4 * u, calAnchorY + 30 * hSize * hLH, hSpacing * 0.6, 'left');
+          ctx.font = mkFont(Math.round(20 * hSize), font, 600, style.headerBold, style.headerItalic);
+          drawStyledText(style.lang === 'zh' ? `${month}月` : MONTHS_EN_SHORT[month - 1], boxLeft + 4 * u, calAnchorY + 30 * hSize * hLH, hSpacing * 0.6, 'left', style.headerUnderline);
           if (style.showYear) {
             ctx.fillStyle = hexToRgba(style.textColor, 0.58);
-            ctx.font = `400 ${Math.round(16 * hSize)}px ${font}`;
-            drawTrackedText(ctx, String(year), boxLeft + 4 * u, calAnchorY + 52 * hSize * hLH, hSpacing * 0.4, 'left');
+            ctx.font = mkFont(Math.round(16 * hSize), font, 400, style.headerBold, style.headerItalic);
+            drawStyledText(String(year), boxLeft + 4 * u, calAnchorY + 52 * hSize * hLH, hSpacing * 0.4, 'left', style.headerUnderline);
           }
 
           if (style.showDivider) {
@@ -3596,9 +3652,9 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           if (style.showWeekdays) {
             for (let c = 0; c < 7; c++) {
               const wk = isWeekendCol(c, style.weekStartsMonday);
-              ctx.fillStyle = style.highlightWeekend && wk ? style.weekendColor : hexToRgba(style.textColor, 0.55);
-              ctx.font = `600 ${Math.round(13 * bSize)}px ${font}`;
-              drawTrackedText(ctx, weekdayLabels[c], rightLeft + colW * (c + 0.5), gy, bSpacing * 0.4, 'center');
+              ctx.fillStyle = style.highlightWeekend && wk ? style.weekendColor : style.textColor;
+              ctx.font = mkFont(Math.round(13 * bSize), font, 600, style.bodyBold, style.bodyItalic);
+              drawStyledText(weekdayLabels[c], rightLeft + colW * (c + 0.5), gy, bSpacing * 0.4, 'center', style.bodyUnderline);
             }
             gy += rowH * 0.9;
           }
@@ -3622,14 +3678,14 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                 : style.highlightWeekend && wk
                   ? style.weekendColor
                   : style.textColor;
-              ctx.font = `${(wk && style.highlightWeekend) || info.isMarked ? '600' : '400'} ${Math.round(17 * bSize)}px ${font}`;
-              drawTrackedText(ctx, String(d), cx, numY, bSpacing * 0.4, 'center');
+              ctx.font = mkFont(Math.round(17 * bSize), font, (wk && style.highlightWeekend) || info.isMarked ? 600 : 400, style.bodyBold, style.bodyItalic);
+              drawStyledText(String(d), cx, numY, bSpacing * 0.4, 'center', style.bodyUnderline);
               if (subInfo) {
                 const ly = gy + 11.5 * bSize;
                 const lfs = Math.max(6.5, Math.round(8.5 * bSize));
                 ctx.fillStyle = getSubLabelColor(subInfo, info.isMarked);
-                ctx.font = `500 ${lfs}px ${subLabelFont}`;
-                drawTrackedText(ctx, subInfo.shortText, cx, ly, 0, 'center');
+                ctx.font = mkFont(lfs, subLabelFont, 500, style.subLabelBold, style.subLabelItalic);
+                drawStyledText(subInfo.shortText, cx, ly, 0, 'center', style.subLabelUnderline);
                 if (!options.highQuality && subInfo.kind === 'holiday') {
                   const lw = ctx.measureText(subInfo.shortText).width;
                   subLabelHitBoxesRef.current.push({ dateKey: info.key, label: subInfo.text, x: cx, y: ly, w: Math.max(lw + 8 * u, colW * 0.72), h: Math.max(lfs + 8 * u, 16 * u) });
@@ -3643,7 +3699,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           boxW = Math.min(width * 0.88, (style.layout === 'boxed' ? 680 : 620) * bSize * spreadFactor);
           const headerH = style.layout === 'editorial' ? 68 * hSize * hLH : 48 * hSize * hLH;
           const dividerH = style.showDivider ? 22 * u : 10 * u;
-          const weekdayH = style.showWeekdays ? 28 * bSize * Math.max(1, bLH * 0.78) : 0;
+          const weekdayH = style.showWeekdays ? 28 * bSize * Math.max(0.45, bLH * 0.78) : 0;
           const rowH = (showSubLabels ? 42 : 32) * bSize * bLH;
           const subH = style.subtitle.trim() ? 30 * bSize : 0;
           boxH = headerH + dividerH + weekdayH + rows.length * rowH + subH;
@@ -3661,30 +3717,30 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
 
           if (style.layout === 'editorial') {
             ctx.fillStyle = style.textColor;
-            ctx.font = `700 ${Math.round(64 * hSize)}px ${font}`;
-            drawTrackedText(ctx, monthNumStr, boxLeft, cursorY + headerH * 0.5, hSpacing, 'left');
+            ctx.font = mkFont(Math.round(64 * hSize), font, 700, style.headerBold, style.headerItalic);
+            drawStyledText(monthNumStr, boxLeft, cursorY + headerH * 0.5, hSpacing, 'left', style.headerUnderline);
 
-            ctx.font = `600 ${Math.round(28 * hSize)}px ${font}`;
-            drawTrackedText(
-              ctx,
+            ctx.font = mkFont(Math.round(28 * hSize), font, 600, style.headerBold, style.headerItalic);
+            drawStyledText(
               style.lang === 'zh' ? `${month}月` : MONTHS_EN[month - 1],
               boxLeft + boxW,
               cursorY + headerH * (style.showYear ? 0.34 : 0.5),
               hSpacing * 0.8,
-              'right'
+              'right',
+              style.headerUnderline
             );
 
             if (style.showYear) {
               ctx.fillStyle = hexToRgba(style.textColor, 0.58);
-              ctx.font = `400 ${Math.round(18 * hSize)}px ${font}`;
-              drawTrackedText(ctx, String(year), boxLeft + boxW, cursorY + headerH * 0.72, hSpacing * 0.6, 'right');
+              ctx.font = mkFont(Math.round(18 * hSize), font, 400, style.headerBold, style.headerItalic);
+              drawStyledText(String(year), boxLeft + boxW, cursorY + headerH * 0.72, hSpacing * 0.6, 'right', style.headerUnderline);
             }
             cursorY += headerH;
           } else {
             ctx.fillStyle = style.textColor;
             const titleLine = style.lang === 'num_en' ? `${monthNumStr} · ${MONTHS_EN[month - 1]}` : monthText;
-            ctx.font = `700 ${Math.round(36 * hSize)}px ${font}`;
-            drawTrackedText(ctx, style.showYear ? `${titleLine}  ${year}` : titleLine, tx, cursorY + headerH * 0.5, hSpacing, style.align);
+            ctx.font = mkFont(Math.round(36 * hSize), font, 700, style.headerBold, style.headerItalic);
+            drawStyledText(style.showYear ? `${titleLine}  ${year}` : titleLine, tx, cursorY + headerH * 0.5, hSpacing, style.align, style.headerUnderline);
             cursorY += headerH;
           }
 
@@ -3704,9 +3760,9 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           if (style.showWeekdays) {
             for (let c = 0; c < 7; c++) {
               const wk = isWeekendCol(c, style.weekStartsMonday);
-              ctx.fillStyle = style.highlightWeekend && wk ? style.weekendColor : hexToRgba(style.textColor, 0.6);
-              ctx.font = `600 ${Math.round(14 * bSize)}px ${font}`;
-              drawTrackedText(ctx, weekdayLabels[c], boxLeft + colW * (c + 0.5), cursorY + weekdayH * 0.4, bSpacing * 0.4, 'center');
+              ctx.fillStyle = style.highlightWeekend && wk ? style.weekendColor : style.textColor;
+              ctx.font = mkFont(Math.round(14 * bSize), font, 600, style.bodyBold, style.bodyItalic);
+              drawStyledText(weekdayLabels[c], boxLeft + colW * (c + 0.5), cursorY + weekdayH * 0.4, bSpacing * 0.4, 'center', style.bodyUnderline);
             }
             cursorY += weekdayH;
           }
@@ -3745,14 +3801,14 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                 : style.highlightWeekend && wk
                   ? style.weekendColor
                   : style.textColor;
-              ctx.font = `${(wk && style.highlightWeekend) || info.isMarked ? '600' : '400'} ${Math.round(21 * bSize)}px ${font}`;
-              drawTrackedText(ctx, String(d), cx, cy, bSpacing * 0.4, 'center');
+              ctx.font = mkFont(Math.round(21 * bSize), font, (wk && style.highlightWeekend) || info.isMarked ? 600 : 400, style.bodyBold, style.bodyItalic);
+              drawStyledText(String(d), cx, cy, bSpacing * 0.4, 'center', style.bodyUnderline);
               if (subInfo) {
                 const ly = cy + 16.5 * bSize;
                 const lfs = Math.max(7, Math.round(9.5 * bSize));
                 ctx.fillStyle = getSubLabelColor(subInfo, info.isMarked);
-                ctx.font = `500 ${lfs}px ${subLabelFont}`;
-                drawTrackedText(ctx, subInfo.shortText, cx, ly, 0, 'center');
+                ctx.font = mkFont(lfs, subLabelFont, 500, style.subLabelBold, style.subLabelItalic);
+                drawStyledText(subInfo.shortText, cx, ly, 0, 'center', style.subLabelUnderline);
                 if (!options.highQuality && subInfo.kind === 'holiday') {
                   const lw = ctx.measureText(subInfo.shortText).width;
                   subLabelHitBoxesRef.current.push({ dateKey: info.key, label: subInfo.text, x: cx, y: ly, w: Math.max(lw + 8 * u, colW * 0.72), h: Math.max(lfs + 8 * u, 18 * u) });
@@ -3764,8 +3820,8 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
 
           if (style.subtitle.trim()) {
             ctx.fillStyle = hexToRgba(style.textColor, 0.65);
-            ctx.font = `400 ${Math.round(16 * bSize)}px ${font}`;
-            drawTrackedText(ctx, style.subtitle.trim(), tx, cursorY + 12 * bSize, bSpacing * 0.4, style.align);
+            ctx.font = mkFont(Math.round(16 * bSize), font, 400, style.bodyBold, style.bodyItalic);
+            drawStyledText(style.subtitle.trim(), tx, cursorY + 12 * bSize, bSpacing * 0.4, style.align, style.bodyUnderline);
           }
         }
       }
@@ -3859,6 +3915,15 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       style.showHolidayLabels ? 'hl1' : 'hl0',
       style.showLunarDates ? 'ld1' : 'ld0',
       style.subLabelFontFamily ?? '',
+      style.headerBold === true ? 'hb1' : style.headerBold === false ? 'hb0' : 'hbd',
+      style.headerItalic ? 'hi1' : 'hi0',
+      style.headerUnderline ? 'hu1' : 'hu0',
+      style.bodyBold === true ? 'bb1' : style.bodyBold === false ? 'bb0' : 'bbd',
+      style.bodyItalic ? 'bi1' : 'bi0',
+      style.bodyUnderline ? 'bu1' : 'bu0',
+      style.subLabelBold === true ? 'sb1' : style.subLabelBold === false ? 'sb0' : 'sbd',
+      style.subLabelItalic ? 'si1' : 'si0',
+      style.subLabelUnderline ? 'su1' : 'su0',
       (style.excludedSubLabelDates || []).join(','),
       style.autoContrastOverlap ? 'ao1' : 'ao0',
       style.holidayIncludeStatutory !== false ? 'hs1' : 'hs0',
@@ -5223,7 +5288,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       <span>字间距</span>
                       <span className="font-mono">{style.headerLetterSpacing}</span>
                     </div>
-                    <input type="range" min="-4" max="16" step="0.5" value={style.headerLetterSpacing} onChange={(e) => updateStyle('headerLetterSpacing', parseFloat(e.target.value))} className={sliderClass} />
+                    <input type="range" min="-12" max="18" step="0.5" value={style.headerLetterSpacing} onChange={(e) => updateStyle('headerLetterSpacing', parseFloat(e.target.value))} className={sliderClass} />
                   </div>
                   {calendarMode === 'monthly' && (
                     <div>
@@ -5231,9 +5296,48 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                         <span>行距</span>
                         <span className="font-mono">{style.headerLineHeight.toFixed(2)}</span>
                       </div>
-                      <input type="range" min="0.8" max="2.2" step="0.05" value={style.headerLineHeight} onChange={(e) => updateStyle('headerLineHeight', parseFloat(e.target.value))} className={sliderClass} />
+                      <input type="range" min="0.45" max="2.4" step="0.05" value={style.headerLineHeight} onChange={(e) => updateStyle('headerLineHeight', parseFloat(e.target.value))} className={sliderClass} />
                     </div>
                   )}
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <span className="text-[10px] opacity-70">文本样式</span>
+                    <div className="flex items-center gap-1">
+                      {(() => {
+                        const headerBoldActive = style.headerBold ?? (calendarMode === 'monthly' || style.dailyPreset === 'center_inline');
+                        return (
+                          <>
+                            <button
+                              type="button"
+                              title="加粗"
+                              aria-pressed={headerBoldActive}
+                              onClick={() => updateStyle('headerBold', !headerBoldActive)}
+                              className={`w-7 h-7 rounded-[6px] flex items-center justify-center transition-colors ${headerBoldActive ? theme.activeTab : theme.btnBg}`}
+                            >
+                              <Bold size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              title="斜体"
+                              aria-pressed={Boolean(style.headerItalic)}
+                              onClick={() => updateStyle('headerItalic', !style.headerItalic)}
+                              className={`w-7 h-7 rounded-[6px] flex items-center justify-center transition-colors ${style.headerItalic ? theme.activeTab : theme.btnBg}`}
+                            >
+                              <Italic size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              title="下划线"
+                              aria-pressed={Boolean(style.headerUnderline)}
+                              onClick={() => updateStyle('headerUnderline', !style.headerUnderline)}
+                              className={`w-7 h-7 rounded-[6px] flex items-center justify-center transition-colors ${style.headerUnderline ? theme.activeTab : theme.btnBg}`}
+                            >
+                              <Underline size={12} />
+                            </button>
+                          </>
+                        );
+                      })()}
+                    </div>
+                  </div>
                 </CollapsibleSection>
 
                 <CollapsibleSection title={calendarMode === 'daily' ? '星期与年月样式' : '月历主体样式'} isDark={isDark} contentClassName="pt-3 space-y-4">
@@ -5249,14 +5353,46 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       <span>字间距</span>
                       <span className="font-mono">{style.bodyLetterSpacing}</span>
                     </div>
-                    <input type="range" min="-2" max="16" step="0.5" value={style.bodyLetterSpacing} onChange={(e) => updateStyle('bodyLetterSpacing', parseFloat(e.target.value))} className={sliderClass} />
+                    <input type="range" min="-10" max="18" step="0.5" value={style.bodyLetterSpacing} onChange={(e) => updateStyle('bodyLetterSpacing', parseFloat(e.target.value))} className={sliderClass} />
                   </div>
                   <div>
                     <div className="flex justify-between text-[10px] opacity-70 mb-2">
                       <span>行距</span>
                       <span className="font-mono">{style.bodyLineHeight.toFixed(2)}</span>
                     </div>
-                    <input type="range" min="0.9" max="2.4" step="0.05" value={style.bodyLineHeight} onChange={(e) => updateStyle('bodyLineHeight', parseFloat(e.target.value))} className={sliderClass} />
+                    <input type="range" min="0.55" max="2.6" step="0.05" value={style.bodyLineHeight} onChange={(e) => updateStyle('bodyLineHeight', parseFloat(e.target.value))} className={sliderClass} />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <span className="text-[10px] opacity-70">文本样式</span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        title="加粗"
+                        aria-pressed={Boolean(style.bodyBold)}
+                        onClick={() => updateStyle('bodyBold', !style.bodyBold)}
+                        className={`w-7 h-7 rounded-[6px] flex items-center justify-center transition-colors ${style.bodyBold ? theme.activeTab : theme.btnBg}`}
+                      >
+                        <Bold size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        title="斜体"
+                        aria-pressed={Boolean(style.bodyItalic)}
+                        onClick={() => updateStyle('bodyItalic', !style.bodyItalic)}
+                        className={`w-7 h-7 rounded-[6px] flex items-center justify-center transition-colors ${style.bodyItalic ? theme.activeTab : theme.btnBg}`}
+                      >
+                        <Italic size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        title="下划线"
+                        aria-pressed={Boolean(style.bodyUnderline)}
+                        onClick={() => updateStyle('bodyUnderline', !style.bodyUnderline)}
+                        className={`w-7 h-7 rounded-[6px] flex items-center justify-center transition-colors ${style.bodyUnderline ? theme.activeTab : theme.btnBg}`}
+                      >
+                        <Underline size={12} />
+                      </button>
+                    </div>
                   </div>
                 </CollapsibleSection>
 
@@ -5462,6 +5598,38 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       onChange={(val) => updateStyle('subLabelFontFamily', val)}
                       isDark={isDark}
                     />
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <span className="text-[10px] opacity-70">文本样式</span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          title="加粗"
+                          aria-pressed={Boolean(style.subLabelBold)}
+                          onClick={() => updateStyle('subLabelBold', !style.subLabelBold)}
+                          className={`w-7 h-7 rounded-[6px] flex items-center justify-center transition-colors ${style.subLabelBold ? theme.activeTab : theme.btnBg}`}
+                        >
+                          <Bold size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          title="斜体"
+                          aria-pressed={Boolean(style.subLabelItalic)}
+                          onClick={() => updateStyle('subLabelItalic', !style.subLabelItalic)}
+                          className={`w-7 h-7 rounded-[6px] flex items-center justify-center transition-colors ${style.subLabelItalic ? theme.activeTab : theme.btnBg}`}
+                        >
+                          <Italic size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          title="下划线"
+                          aria-pressed={Boolean(style.subLabelUnderline)}
+                          onClick={() => updateStyle('subLabelUnderline', !style.subLabelUnderline)}
+                          className={`w-7 h-7 rounded-[6px] flex items-center justify-center transition-colors ${style.subLabelUnderline ? theme.activeTab : theme.btnBg}`}
+                        >
+                          <Underline size={12} />
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </CollapsibleSection>
 
