@@ -81,6 +81,11 @@ import {
   type LosslessPdfPage,
   type PdfDpiPreset,
 } from '../utils/losslessPdf';
+import {
+  getStatutoryHolidayRangeName,
+  getDateSubLabel,
+  type DateSubLabel,
+} from '../utils/holidays';
 import ImageCropModal, { type NormalizedCropRect } from './ImageCropModal';
 
 declare global {
@@ -319,6 +324,7 @@ interface CalendarStyleState {
   textOpacity?: number;
   textSaturation?: number;
   textGlassBlur?: number;
+  autoContrastOverlap?: boolean;
 
   // Card-level ASCII art effect (referenced from ascii.capypola.cn)
   asciiCard?: AsciiCardSettings;
@@ -329,6 +335,13 @@ interface CalendarStyleState {
   markColor: string;
   customMarkedDates: string[];
   excludedHolidayDates: string[];
+  showHolidayLabels?: boolean;
+  showLunarDates?: boolean;
+  subLabelFontFamily?: string;
+  excludedSubLabelDates?: string[];
+  holidayIncludeStatutory?: boolean;
+  holidayIncludeTraditional?: boolean;
+  holidayIncludeInternational?: boolean;
   showCalendar?: boolean;
 }
 
@@ -374,6 +387,19 @@ const FONTS = [
   { name: 'Monsieur La Doulaise - 华丽花体', value: '"Monsieur La Doulaise", cursive' },
   { name: 'UnifrakturMaguntia - 古典哥特', value: '"UnifrakturMaguntia", cursive' },
   { name: 'PingFang SC - 苹方简体', value: '"PingFang SC", "Hiragino Sans GB", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif' },
+];
+
+const CHINESE_SUB_LABEL_FONTS = [
+  { name: 'PingFang SC - 苹方黑体', value: '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif' },
+  { name: 'Microsoft YaHei - 微软雅黑', value: '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif' },
+  { name: 'Noto Sans SC - 思源黑体', value: '"Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif' },
+  { name: 'Songti SC - 宋体 / 明体', value: '"Songti SC", "STSong", "SimSun", "Noto Serif SC", serif' },
+  { name: 'Kaiti SC - 楷体', value: '"Kaiti SC", "STKaiti", "KaiTi", "DFKai-SB", "Noto Serif SC", serif' },
+  { name: 'FangSong - 仿宋', value: '"FangSong", "STFangsong", "STSong", serif' },
+  { name: 'Yuanti SC - 圆体', value: '"Yuanti SC", "STYuanti", "YouYuan", "PingFang SC", sans-serif' },
+  { name: 'STZhongsong - 华文中宋', value: '"STZhongsong", "Songti SC", "SimSun", serif' },
+  { name: 'Ma Shan Zheng - 马善政楷书', value: '"Ma Shan Zheng", "Kaiti SC", serif' },
+  { name: 'Long Cang - 龙藏草书', value: '"Long Cang", "Kaiti SC", cursive' },
 ];
 
 const COLLAGE_LAYOUTS: { value: CollageLayout; label: string; slots: number }[] = [
@@ -477,6 +503,13 @@ const DEFAULT_STYLE: CalendarStyleState = {
   markColor: '#B55D4C',
   customMarkedDates: [],
   excludedHolidayDates: [],
+  showHolidayLabels: false,
+  showLunarDates: false,
+  subLabelFontFamily: '',
+  excludedSubLabelDates: [],
+  holidayIncludeStatutory: true,
+  holidayIncludeTraditional: true,
+  holidayIncludeInternational: true,
 
   dailyPreset: 'polaroid_left',
 
@@ -487,6 +520,7 @@ const DEFAULT_STYLE: CalendarStyleState = {
   textOpacity: 1,
   textSaturation: 1,
   textGlassBlur: 0,
+  autoContrastOverlap: false,
   asciiCard: { ...DEFAULT_ASCII_CARD_SETTINGS },
 
   edgeStyle: 'normal',
@@ -1393,6 +1427,203 @@ const extractPhotoPalette = (img: HTMLImageElement) => {
   };
 };
 
+const SRGB_LUM_LUT = new Float32Array(256);
+for (let i = 0; i < 256; i++) {
+  const c = i / 255;
+  SRGB_LUM_LUT[i] = c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+const wcagContrastLum = (l1: number, l2: number): number =>
+  (l1 > l2 ? l1 + 0.05 : l2 + 0.05) / (l1 > l2 ? l2 + 0.05 : l1 + 0.05);
+
+// Reusable scratch canvases for ultra-fast real-time overlap contrast (zero per-frame GC & tiny GPU readback)
+let overlapScratch: {
+  bg: HTMLCanvasElement;
+  bgCtx: CanvasRenderingContext2D;
+  fg: HTMLCanvasElement;
+  fgCtx: CanvasRenderingContext2D;
+  mask: HTMLCanvasElement;
+  maskCtx: CanvasRenderingContext2D;
+  out: HTMLCanvasElement;
+  outCtx: CanvasRenderingContext2D;
+} | null = null;
+
+const getOverlapScratch = () => {
+  if (overlapScratch) return overlapScratch;
+  const bg = document.createElement('canvas');
+  const fg = document.createElement('canvas');
+  const mask = document.createElement('canvas');
+  const out = document.createElement('canvas');
+  const bgCtx = bg.getContext('2d', { willReadFrequently: true });
+  const fgCtx = fg.getContext('2d', { willReadFrequently: true });
+  const maskCtx = mask.getContext('2d');
+  const outCtx = out.getContext('2d');
+  if (!bgCtx || !fgCtx || !maskCtx || !outCtx) return null;
+  overlapScratch = { bg, bgCtx, fg, fgCtx, mask, maskCtx, out, outCtx };
+  return overlapScratch;
+};
+
+/**
+ * Composites an offscreen calendar text layer onto baseCtx using a tiny GPU-downsampled
+ * contrast mask (~64px max dim), avoiding full-res getImageData/putImageData stalls.
+ * Only overlapping low-contrast regions blend smoothly toward crisp light/dark ink;
+ * readable or non-overlapping text keeps its exact original color.
+ */
+const compositeWithOverlapContrast = (
+  baseCtx: CanvasRenderingContext2D,
+  textCanvas: HTMLCanvasElement,
+  width: number,
+  height: number,
+  bounds: { x: number; y: number; w: number; h: number }
+) => {
+  const rx = Math.max(0, Math.floor(bounds.x));
+  const ry = Math.max(0, Math.floor(bounds.y));
+  const rx2 = Math.min(width, Math.ceil(bounds.x + bounds.w));
+  const ry2 = Math.min(height, Math.ceil(bounds.y + bounds.h));
+  const rw = rx2 - rx;
+  const rh = ry2 - ry;
+  if (rw <= 0 || rh <= 0) {
+    baseCtx.drawImage(textCanvas, 0, 0);
+    return;
+  }
+
+  const s = getOverlapScratch();
+  if (!s) {
+    baseCtx.drawImage(textCanvas, rx, ry, rw, rh, rx, ry, rw, rh);
+    return;
+  }
+
+  // Compact grid (<= 64 cells on long edge) -> ~1,000–2,000 pixels readback instead of 250,000+
+  const maxGrid = 64;
+  const scale = Math.min(1, maxGrid / Math.max(rw, rh));
+  const gw = Math.max(4, Math.round(rw * scale));
+  const gh = Math.max(4, Math.round(rh * scale));
+
+  if (s.bg.width !== gw || s.bg.height !== gh) {
+    s.bg.width = gw; s.bg.height = gh;
+    s.fg.width = gw; s.fg.height = gh;
+    s.mask.width = gw; s.mask.height = gh;
+  }
+
+  // Hardware-accelerated box downsampling of PURE pre-text background & text layers
+  s.bgCtx.clearRect(0, 0, gw, gh);
+  s.bgCtx.imageSmoothingEnabled = true;
+  s.bgCtx.imageSmoothingQuality = 'medium';
+  s.bgCtx.drawImage(baseCtx.canvas, rx, ry, rw, rh, 0, 0, gw, gh);
+
+  s.fgCtx.clearRect(0, 0, gw, gh);
+  s.fgCtx.imageSmoothingEnabled = true;
+  s.fgCtx.imageSmoothingQuality = 'medium';
+  s.fgCtx.drawImage(textCanvas, rx, ry, rw, rh, 0, 0, gw, gh);
+
+  // Draw original crisp text onto baseCtx after capturing clean background
+  baseCtx.drawImage(textCanvas, rx, ry, rw, rh, rx, ry, rw, rh);
+
+  const bgData = s.bgCtx.getImageData(0, 0, gw, gh).data;
+  const fgData = s.fgCtx.getImageData(0, 0, gw, gh).data;
+  const maskImg = s.maskCtx.createImageData(gw, gh);
+  const md = maskImg.data;
+  const occupied = new Uint8Array(gw * gh);
+
+  const lightR = 248, lightG = 247, lightB = 244;
+  const lightLum = 0.2126 * SRGB_LUM_LUT[lightR] + 0.7152 * SRGB_LUM_LUT[lightG] + 0.0722 * SRGB_LUM_LUT[lightB];
+  const darkR = 22, darkG = 22, darkB = 24;
+  const darkLum = 0.2126 * SRGB_LUM_LUT[darkR] + 0.7152 * SRGB_LUM_LUT[darkG] + 0.0722 * SRGB_LUM_LUT[darkB];
+
+  const total = gw * gh;
+  for (let p = 0; p < total; p++) {
+    const i = p * 4;
+    if (fgData[i + 3] < 6) continue;
+    occupied[p] = 1;
+
+    const fr = fgData[i];
+    const fg = fgData[i + 1];
+    const fb = fgData[i + 2];
+    const br = bgData[i];
+    const bg = bgData[i + 1];
+    const bb = bgData[i + 2];
+
+    const fLum = 0.2126 * SRGB_LUM_LUT[fr] + 0.7152 * SRGB_LUM_LUT[fg] + 0.0722 * SRGB_LUM_LUT[fb];
+    const bLum = 0.2126 * SRGB_LUM_LUT[br] + 0.7152 * SRGB_LUM_LUT[bg] + 0.0722 * SRGB_LUM_LUT[bb];
+    const contrast = wcagContrastLum(fLum, bLum);
+    const dr = (fr - br) * 0.9;
+    const dg = (fg - bg) * 1.15;
+    const db = (fb - bb) * 0.7;
+    const distSq = dr * dr + dg * dg + db * db;
+
+    // Already readable -> keep exact original color
+    if (contrast >= 3.35 && distSq >= 6084) continue;
+
+    const cBad = contrast < 3.35 ? Math.min(1, (3.35 - contrast) / 1.45) : 0;
+    const dBad = distSq < 6084 ? Math.min(1, (78 - Math.sqrt(distSq)) / 38) : 0;
+    const t = Math.min(1, (cBad > dBad ? cBad : dBad) * 1.2);
+    if (t <= 0.02) continue;
+
+    const useLight = wcagContrastLum(lightLum, bLum) >= wcagContrastLum(darkLum, bLum);
+    md[i] = useLight ? lightR : darkR;
+    md[i + 1] = useLight ? lightG : darkG;
+    md[i + 2] = useLight ? lightB : darkB;
+    md[i + 3] = Math.round(t * 255);
+  }
+
+  // 1-pass neighbor copy into empty cells so bilinear stretch never dilutes edge contrast
+  let anyOverride = false;
+  for (let p = 0; p < total; p++) {
+    if (md[p * 4 + 3] > 0) {
+      anyOverride = true;
+      break;
+    }
+  }
+  if (!anyOverride) return;
+
+  for (let gy = 0; gy < gh; gy++) {
+    const y0 = Math.max(0, gy - 1);
+    const y1 = Math.min(gh - 1, gy + 1);
+    for (let gx = 0; gx < gw; gx++) {
+      const p = gy * gw + gx;
+      if (occupied[p]) continue;
+      let bestA = 0, bestR = 0, bestG = 0, bestB = 0;
+      for (let ny = y0; ny <= y1; ny++) {
+        for (let nx = Math.max(0, gx - 1); nx <= Math.min(gw - 1, gx + 1); nx++) {
+          const np = ny * gw + nx;
+          if (!occupied[np]) continue;
+          const ni = np * 4;
+          if (md[ni + 3] > bestA) {
+            bestA = md[ni + 3];
+            bestR = md[ni];
+            bestG = md[ni + 1];
+            bestB = md[ni + 2];
+          }
+        }
+      }
+      if (bestA > 0) {
+        const oi = p * 4;
+        md[oi] = bestR;
+        md[oi + 1] = bestG;
+        md[oi + 2] = bestB;
+        md[oi + 3] = bestA;
+      }
+    }
+  }
+
+  s.maskCtx.putImageData(maskImg, 0, 0);
+
+  if (s.out.width !== rw || s.out.height !== rh) {
+    s.out.width = rw;
+    s.out.height = rh;
+  }
+  s.outCtx.globalCompositeOperation = 'source-over';
+  s.outCtx.clearRect(0, 0, rw, rh);
+  s.outCtx.drawImage(textCanvas, rx, ry, rw, rh, 0, 0, rw, rh);
+  s.outCtx.globalCompositeOperation = 'source-in';
+  s.outCtx.imageSmoothingEnabled = true;
+  s.outCtx.imageSmoothingQuality = 'high';
+  s.outCtx.drawImage(s.mask, 0, 0, gw, gh, 0, 0, rw, rh);
+  s.outCtx.globalCompositeOperation = 'source-over';
+
+  baseCtx.drawImage(s.out, 0, 0, rw, rh, rx, ry, rw, rh);
+};
+
 // Deterministic PRNG for torn paper edges
 const seededRandom = (seed: number) => {
   let s = seed % 2147483647;
@@ -1445,84 +1676,6 @@ const addDaysToDate = (year: number, month: number, day: number, delta: number) 
 
 const toIsoDateKey = (year: number, month: number, day: number) =>
   `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-
-// Official China statutory holiday ranges (2024–2027) + dynamic lunar/solar fallback
-const STATUTORY_HOLIDAY_RANGES: Array<[string, string, string]> = [
-  // 2024
-  ['2024-01-01', '2024-01-01', '元旦'],
-  ['2024-02-10', '2024-02-17', '春节'],
-  ['2024-04-04', '2024-04-06', '清明'],
-  ['2024-05-01', '2024-05-05', '劳动节'],
-  ['2024-06-10', '2024-06-10', '端午'],
-  ['2024-09-15', '2024-09-17', '中秋'],
-  ['2024-10-01', '2024-10-07', '国庆'],
-  // 2025
-  ['2025-01-01', '2025-01-01', '元旦'],
-  ['2025-01-28', '2025-02-04', '春节'],
-  ['2025-04-04', '2025-04-06', '清明'],
-  ['2025-05-01', '2025-05-05', '劳动节'],
-  ['2025-05-31', '2025-06-02', '端午'],
-  ['2025-10-01', '2025-10-08', '国庆中秋'],
-  // 2026
-  ['2026-01-01', '2026-01-03', '元旦'],
-  ['2026-02-15', '2026-02-23', '春节'],
-  ['2026-04-04', '2026-04-06', '清明'],
-  ['2026-05-01', '2026-05-05', '劳动节'],
-  ['2026-06-19', '2026-06-21', '端午'],
-  ['2026-09-25', '2026-09-27', '中秋'],
-  ['2026-10-01', '2026-10-07', '国庆'],
-  // 2027
-  ['2027-01-01', '2027-01-03', '元旦'],
-  ['2027-02-06', '2027-02-12', '春节'],
-  ['2027-04-04', '2027-04-06', '清明'],
-  ['2027-05-01', '2027-05-05', '劳动节'],
-  ['2027-06-09', '2027-06-11', '端午'],
-  ['2027-09-15', '2027-09-17', '中秋'],
-  ['2027-10-01', '2027-10-07', '国庆'],
-];
-
-const getLunarMonthDay = (dt: Date): { month: number; day: number } | null => {
-  try {
-    const parts = new Intl.DateTimeFormat('en-u-ca-chinese', {
-      month: 'numeric',
-      day: 'numeric',
-    }).formatToParts(dt);
-    const mStr = parts.find(p => p.type === 'month')?.value || '';
-    const dStr = parts.find(p => p.type === 'day')?.value || '';
-    const m = parseInt(mStr.replace(/\D/g, ''), 10);
-    const d = parseInt(dStr.replace(/\D/g, ''), 10);
-    if (!Number.isNaN(m) && !Number.isNaN(d)) return { month: m, day: d };
-  } catch {
-    // Fallback if Chinese calendar locale unavailable
-  }
-  return null;
-};
-
-const getStatutoryHolidayName = (year: number, month: number, day: number): string | null => {
-  const iso = toIsoDateKey(year, month, day);
-  for (const [start, end, name] of STATUTORY_HOLIDAY_RANGES) {
-    if (iso >= start && iso <= end) return name;
-  }
-  if (year >= 2024 && year <= 2027) return null;
-
-  // Dynamic fallback for other years
-  if (month === 1 && day === 1) return '元旦';
-  if (month === 5 && day === 1) return '劳动节';
-  if (month === 10 && day >= 1 && day <= 3) return '国庆';
-  const y2 = year % 100;
-  const qingmingDay = Math.floor(y2 * 0.2422 + 4.81) - Math.floor(y2 / 4);
-  if (month === 4 && day === qingmingDay) return '清明';
-
-  const lunar = getLunarMonthDay(new Date(year, month - 1, day));
-  if (lunar) {
-    if (lunar.month === 1 && lunar.day >= 1 && lunar.day <= 3) return '春节';
-    if (lunar.month === 5 && lunar.day === 5) return '端午';
-    if (lunar.month === 8 && lunar.day === 15) return '中秋';
-    const nextLunar = getLunarMonthDay(new Date(year, month - 1, day + 1));
-    if (nextLunar && nextLunar.month === 1 && nextLunar.day === 1) return '除夕';
-  }
-  return null;
-};
 
 const isColorLight = (hex: string) => {
   const clean = hex.replace('#', '');
@@ -1896,6 +2049,12 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   const [dragTarget, setDragTarget] = useState<DragTarget>('auto');
   const [activeDragLayer, setActiveDragLayer] = useState<'photo' | 'calendar' | null>(null);
   const [hoveredDay, setHoveredDay] = useState<string | null>(null);
+  const [subLabelMenu, setSubLabelMenu] = useState<{
+    dateKey: string;
+    label: string;
+    pctX: number;
+    pctY: number;
+  } | null>(null);
   const [hoveredPhoto, setHoveredPhoto] = useState<boolean>(false);
   const [isNearCornerActions, setIsNearCornerActions] = useState<boolean>(false);
   const [dragReorderIdx, setDragReorderIdx] = useState<number | null>(null);
@@ -1928,6 +2087,8 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   const calBoundsRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
   const collageCellBoundsRef = useRef<Array<{ index: number; x: number; y: number; w: number; h: number }>>([]);
   const dayHitBoxesRef = useRef<Array<{ dateKey: string; day: number; x: number; y: number; r: number; isHoliday: boolean }>>([]);
+  const subLabelHitBoxesRef = useRef<Array<{ dateKey: string; label: string; x: number; y: number; w: number; h: number }>>([]);
+  const textLayerCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const animStateRef = useRef<{
     tx: number;
@@ -2539,7 +2700,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       month: number,
       day: number,
       transform: PhotoTransform,
-      options: { highQuality: boolean; showGuides: boolean; styleOverride?: CalendarStyleState }
+      options: { highQuality: boolean; showGuides: boolean; styleOverride?: CalendarStyleState; hideCalendarOnly?: boolean }
     ) => {
       ((style: CalendarStyleState) => {
       const u = Math.min(width, height) / 1000;
@@ -3017,16 +3178,18 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       }
 
       // 6. Calendar Text Layer (Daily Mode OR Monthly Mode)
-      if (!options.highQuality) {
+      if (!options.highQuality && !options.hideCalendarOnly) {
         dayHitBoxesRef.current = [];
+        subLabelHitBoxesRef.current = [];
         if (style.showCalendar === false) {
           calBoundsRef.current = null;
         }
       }
-      if (style.showCalendar !== false) {
+      if (style.showCalendar !== false && !options.hideCalendarOnly) {
       const calAnchorX = (style.calX / 100) * width;
       const calAnchorY = (style.calY / 100) * height;
       const font = style.fontFamily;
+      const subLabelFont = style.subLabelFontFamily || font;
       const hSize = style.headerScale * u;
       const hSpacing = style.headerLetterSpacing * u;
       const hLH = style.headerLineHeight;
@@ -3037,13 +3200,60 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       const markColor = style.markColor || style.accentColor;
       const customDates = style.customMarkedDates || [];
       const excludedDates = style.excludedHolidayDates || [];
+      const excludedSubLabelDates = style.excludedSubLabelDates || [];
+      const showHolidayLabels = Boolean(style.showHolidayLabels);
+      const showLunarDates = Boolean(style.showLunarDates);
+      const showSubLabels = showHolidayLabels || showLunarDates;
+      const holidayFilters = {
+        statutory: style.holidayIncludeStatutory !== false,
+        traditional: style.holidayIncludeTraditional !== false,
+        international: style.holidayIncludeInternational !== false,
+      };
+      const getSubLabel = (yNum: number, mNum: number, dNum: number): DateSubLabel | null =>
+        showSubLabels
+          ? getDateSubLabel(yNum, mNum, dNum, {
+              showHolidayLabels,
+              showLunarDates,
+              holidayFilters,
+              excludedHolidayLabelDates: excludedSubLabelDates,
+            })
+          : null;
+      const getSubLabelColor = (sub: DateSubLabel, isMarked: boolean): string => {
+        if (sub.kind === 'holiday' && sub.holiday) {
+          if (sub.holiday.category === 'statutory' || isMarked) return hexToRgba(markColor, 0.92);
+          if (sub.holiday.category === 'traditional') return hexToRgba(style.accentColor, 0.85);
+          return hexToRgba(style.textColor, 0.65);
+        }
+        return sub.isFirstOfLunarMonth
+          ? hexToRgba(style.accentColor, 0.84)
+          : hexToRgba(style.textColor, 0.56);
+      };
       const getDateMarkInfo = (yNum: number, mNum: number, dNum: number) => {
         const key = toIsoDateKey(yNum, mNum, dNum);
-        const holidayName = getStatutoryHolidayName(yNum, mNum, dNum);
+        const holidayName = getStatutoryHolidayRangeName(yNum, mNum, dNum);
         const isHoliday = Boolean(holidayName);
         const isMarked = (Boolean(style.markHolidays) && isHoliday && !excludedDates.includes(key)) || customDates.includes(key);
         return { key, isHoliday, isMarked };
       };
+
+      const baseCtx = ctx;
+      let textLayerCanvas: HTMLCanvasElement | null = null;
+      if (style.autoContrastOverlap) {
+        if (!textLayerCanvasRef.current) {
+          textLayerCanvasRef.current = document.createElement('canvas');
+        }
+        const tCanvas = textLayerCanvasRef.current;
+        if (tCanvas.width !== width || tCanvas.height !== height) {
+          tCanvas.width = width;
+          tCanvas.height = height;
+        }
+        const tCtx = tCanvas.getContext('2d');
+        if (tCtx) {
+          tCtx.clearRect(0, 0, width, height);
+          ctx = tCtx;
+          textLayerCanvas = tCanvas;
+        }
+      }
 
       ctx.save();
       ctx.textBaseline = 'middle';
@@ -3053,7 +3263,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       const textGlassBlur = Math.max(0, Math.min(36, style.textGlassBlur ?? 0));
 
       const blurredCanvas = textGlassBlur > 0
-        ? createFrostedBlurCanvas(ctx.canvas, textGlassBlur * u)
+        ? createFrostedBlurCanvas(baseCtx.canvas, textGlassBlur * u)
         : null;
 
       activeTextEffectState = {
@@ -3103,20 +3313,28 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           const w2 = measureTrackedText(ctx, dateLineStr, bSpacing);
           const infoW = Math.max(w1, w2);
           const gap = 28 * u;
-          const subGap = style.subtitle.trim() ? 30 * bSize : 0;
+          const dailySub = getSubLabel(year, month, day);
+          const subLabelGap = dailySub ? 26 * bSize : 0;
+          const subGap = style.subtitle.trim() ? 28 * bSize : 0;
+          const extraBottomGap = subLabelGap + subGap;
+          let subLabelW = 0;
+          if (dailySub) {
+            ctx.font = `500 ${Math.round(18 * bSize)}px ${subLabelFont}`;
+            subLabelW = measureTrackedText(ctx, dailySub.text, bSpacing * 0.5);
+          }
 
-          boxW = numW + gap + infoW;
-          boxH = Math.max(96 * hSize, 60 * bSize * bLH) + subGap;
+          boxW = Math.max(numW + gap + infoW, subLabelW);
+          boxH = Math.max(96 * hSize, 60 * bSize * bLH) + extraBottomGap;
           boxLeft = calAnchorX - boxW / 2;
           boxTop = calAnchorY - boxH / 2;
 
           if (style.calBgOpacity > 0) {
             const px = 28 * u;
             const py = 20 * u;
-            drawCalendarBackdrop(ctx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity, blurredCanvas, textGlassBlur, u);
+            drawCalendarBackdrop(baseCtx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity, blurredCanvas, textGlassBlur, u);
           }
 
-          const contentCY = boxTop + (boxH - subGap) / 2;
+          const contentCY = boxTop + (boxH - extraBottomGap) / 2;
           const dailyMark = getDateMarkInfo(year, month, day);
           const numCenterX = boxLeft + numW / 2;
           const markR = 54 * hSize;
@@ -3140,6 +3358,18 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           ctx.fillStyle = hexToRgba(style.textColor, 0.85);
           drawTrackedText(ctx, dateLineStr, infoX, contentCY + lineDelta, bSpacing, 'left');
 
+          if (dailySub) {
+            const subY = boxTop + boxH - subGap - 11 * bSize;
+            const subFs = Math.round(18 * bSize);
+            ctx.fillStyle = getSubLabelColor(dailySub, dailyMark.isMarked);
+            ctx.font = `500 ${subFs}px ${subLabelFont}`;
+            drawTrackedText(ctx, dailySub.text, boxLeft, subY, bSpacing * 0.5, 'left');
+            if (!options.highQuality && dailySub.kind === 'holiday') {
+              const w = Math.max(subLabelW, measureTrackedText(ctx, dailySub.text, bSpacing * 0.5));
+              subLabelHitBoxesRef.current.push({ dateKey: dailyMark.key, label: dailySub.text, x: boxLeft + w / 2, y: subY, w: w + 10 * u, h: subFs + 10 * u });
+            }
+          }
+
           if (style.subtitle.trim()) {
             ctx.fillStyle = hexToRgba(style.textColor, 0.65);
             ctx.font = `400 ${Math.round(20 * bSize)}px ${font}`;
@@ -3158,7 +3388,10 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           const leftBox = measureTrackedInkBox(ctx, weekdayStr, bSpacing);
           const rightBox = measureTrackedInkBox(ctx, rightText, bSpacing);
           const gap = 30 * u;
-          const subGap = style.subtitle.trim() ? 32 * bSize : 0;
+          const dailySub = getSubLabel(year, month, day);
+          const subLabelGap = dailySub ? 26 * bSize : 0;
+          const subGap = style.subtitle.trim() ? 28 * bSize : 0;
+          const extraBottomGap = subLabelGap + subGap;
 
           const numStartX = calAnchorX - (numBox.inkLeft + numBox.inkRight) / 2;
           const numInkLeftX = calAnchorX - numBox.inkWidth / 2;
@@ -3172,17 +3405,17 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           boxW = rightEdge - leftEdge;
           const numVisualH = numBox.inkAscent + numBox.inkDescent;
           const sideVisualH = Math.max(leftBox.inkAscent + leftBox.inkDescent, rightBox.inkAscent + rightBox.inkDescent);
-          boxH = Math.max(numVisualH + 20 * u, sideVisualH + 20 * u, 68 * hSize, 38 * bSize) + subGap;
+          boxH = Math.max(numVisualH + 20 * u, sideVisualH + 20 * u, 68 * hSize, 38 * bSize) + extraBottomGap;
           boxLeft = leftEdge;
           boxTop = calAnchorY - boxH / 2;
 
           if (style.calBgOpacity > 0) {
             const px = 30 * u;
             const py = 18 * u;
-            drawCalendarBackdrop(ctx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity, blurredCanvas, textGlassBlur, u);
+            drawCalendarBackdrop(baseCtx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity, blurredCanvas, textGlassBlur, u);
           }
 
-          const contentCY = boxTop + (boxH - subGap) / 2;
+          const contentCY = boxTop + (boxH - extraBottomGap) / 2;
           const dailyMark = getDateMarkInfo(year, month, day);
           const markR = 42 * hSize;
           if (!options.highQuality) {
@@ -3209,6 +3442,18 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           ctx.font = sideFont;
           ctx.fillStyle = style.textColor;
           drawTrackedText(ctx, rightText, rightStartX, rightY, bSpacing, 'left');
+
+          if (dailySub) {
+            const subY = boxTop + boxH - subGap - 9 * bSize;
+            const subFs = Math.round(17 * bSize);
+            ctx.fillStyle = getSubLabelColor(dailySub, dailyMark.isMarked);
+            ctx.font = `500 ${subFs}px ${subLabelFont}`;
+            drawTrackedText(ctx, dailySub.text, boxLeft + boxW / 2, subY, bSpacing * 0.5, 'center');
+            if (!options.highQuality && dailySub.kind === 'holiday') {
+              const w = measureTrackedText(ctx, dailySub.text, bSpacing * 0.5);
+              subLabelHitBoxesRef.current.push({ dateKey: dailyMark.key, label: dailySub.text, x: boxLeft + boxW / 2, y: subY, w: w + 10 * u, h: subFs + 10 * u });
+            }
+          }
 
           if (style.subtitle.trim()) {
             ctx.fillStyle = hexToRgba(style.textColor, 0.65);
@@ -3238,7 +3483,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
         if (style.layout === 'strip') {
           boxW = Math.min(width * 0.92, 860 * bSize * spreadFactor);
           const headerH = 44 * hSize * hLH;
-          const daysH = 38 * bSize * bLH;
+          const daysH = (showSubLabels ? 52 : 38) * bSize * bLH;
           const subH = style.subtitle.trim() ? 30 * bSize : 0;
           boxH = headerH + daysH + subH;
           boxLeft = calAnchorX - boxW / 2;
@@ -3247,7 +3492,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           if (style.calBgOpacity > 0) {
             const px = 28 * u;
             const py = 22 * u;
-            drawCalendarBackdrop(ctx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity, blurredCanvas, textGlassBlur, u);
+            drawCalendarBackdrop(baseCtx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity, blurredCanvas, textGlassBlur, u);
           }
 
           const tx = style.align === 'left' ? boxLeft : style.align === 'right' ? boxLeft + boxW : calAnchorX;
@@ -3269,12 +3514,13 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           }
 
           const stepX = boxW / daysInMonth;
-          const dayY = boxTop + headerH + daysH * 0.56;
-          const stripMarkR = Math.min(stepX * 0.46, 14 * bSize);
+          const dayY = boxTop + headerH + daysH * (showSubLabels ? 0.36 : 0.56);
+          const stripMarkR = Math.min(stepX * 0.46, (showSubLabels ? 12 : 14) * bSize);
           for (let d = 1; d <= daysInMonth; d++) {
             const dx = boxLeft + stepX * (d - 0.5);
             const wk = isWeekendDay(year, month, d);
             const info = getDateMarkInfo(year, month, d);
+            const subInfo = getSubLabel(year, month, d);
             if (!options.highQuality) {
               dayHitBoxesRef.current.push({ dateKey: info.key, day: d, x: dx, y: dayY, r: Math.max(stripMarkR * 1.15, 14 * u), isHoliday: info.isHoliday });
             }
@@ -3288,6 +3534,16 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                 : style.textColor;
             ctx.font = `${(wk && style.highlightWeekend) || info.isMarked ? '700' : '500'} ${Math.round(16 * bSize)}px ${font}`;
             drawTrackedText(ctx, String(d), dx, dayY, bSpacing * 0.4, 'center');
+            if (subInfo) {
+              const ly = dayY + 15.5 * bSize;
+              const lfs = Math.max(6, Math.round(7.5 * bSize));
+              ctx.fillStyle = getSubLabelColor(subInfo, info.isMarked);
+              ctx.font = `500 ${lfs}px ${subLabelFont}`;
+              drawTrackedText(ctx, subInfo.shortText.slice(0, 2), dx, ly, 0, 'center');
+              if (!options.highQuality && subInfo.kind === 'holiday') {
+                subLabelHitBoxesRef.current.push({ dateKey: info.key, label: subInfo.text, x: dx, y: ly, w: Math.max(stepX * 0.95, 22 * u), h: Math.max(lfs + 8 * u, 16 * u) });
+              }
+            }
           }
           if (style.subtitle.trim()) {
             ctx.fillStyle = hexToRgba(style.textColor, 0.65);
@@ -3297,14 +3553,15 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
         } else if (style.layout === 'split') {
           boxW = Math.min(width * 0.9, 760 * bSize * spreadFactor);
           const numRows = rows.length + (style.showWeekdays ? 1 : 0);
-          boxH = Math.max(150 * hSize * hLH, numRows * 32 * bSize * bLH + 22 * bSize);
+          const splitRowH = (showSubLabels ? 40 : 32) * bSize * bLH;
+          boxH = Math.max(150 * hSize * hLH, numRows * splitRowH + 22 * bSize);
           boxLeft = calAnchorX - boxW / 2;
           boxTop = calAnchorY - boxH / 2;
 
           if (style.calBgOpacity > 0) {
             const px = 28 * u;
             const py = 22 * u;
-            drawCalendarBackdrop(ctx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity, blurredCanvas, textGlassBlur, u);
+            drawCalendarBackdrop(baseCtx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity, blurredCanvas, textGlassBlur, u);
           }
 
           const leftW = boxW * 0.3;
@@ -3334,7 +3591,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           }
 
           const colW = rightW / 7;
-          const rowH = 32 * bSize * bLH;
+          const rowH = splitRowH;
           let gy = boxTop + 18 * bSize;
           if (style.showWeekdays) {
             for (let c = 0; c < 7; c++) {
@@ -3345,18 +3602,20 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
             }
             gy += rowH * 0.9;
           }
-          const splitMarkR = Math.min(colW * 0.34, rowH * 0.44, 15.5 * bSize);
+          const splitMarkR = Math.min(colW * 0.34, rowH * (showSubLabels ? 0.3 : 0.44), (showSubLabels ? 13 : 15.5) * bSize);
           rows.forEach((row) => {
             row.forEach((d, c) => {
               if (!d) return;
               const cx = rightLeft + colW * (c + 0.5);
+              const numY = showSubLabels ? gy - 4 * bSize : gy;
               const wk = isWeekendCol(c, style.weekStartsMonday);
               const info = getDateMarkInfo(year, month, d);
+              const subInfo = getSubLabel(year, month, d);
               if (!options.highQuality) {
-                dayHitBoxesRef.current.push({ dateKey: info.key, day: d, x: cx, y: gy, r: Math.max(splitMarkR * 1.15, 16 * u), isHoliday: info.isHoliday });
+                dayHitBoxesRef.current.push({ dateKey: info.key, day: d, x: cx, y: numY, r: Math.max(splitMarkR * 1.15, 16 * u), isHoliday: info.isHoliday });
               }
               if (info.isMarked) {
-                drawDateMarker(ctx, cx, gy, splitMarkR, markStyle, markColor, year * 10000 + month * 100 + d);
+                drawDateMarker(ctx, cx, numY, splitMarkR, markStyle, markColor, year * 10000 + month * 100 + d);
               }
               ctx.fillStyle = info.isMarked && markStyle === 'fill'
                 ? (isColorLight(markColor) ? '#141416' : '#FFFFFF')
@@ -3364,7 +3623,18 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                   ? style.weekendColor
                   : style.textColor;
               ctx.font = `${(wk && style.highlightWeekend) || info.isMarked ? '600' : '400'} ${Math.round(17 * bSize)}px ${font}`;
-              drawTrackedText(ctx, String(d), cx, gy, bSpacing * 0.4, 'center');
+              drawTrackedText(ctx, String(d), cx, numY, bSpacing * 0.4, 'center');
+              if (subInfo) {
+                const ly = gy + 11.5 * bSize;
+                const lfs = Math.max(6.5, Math.round(8.5 * bSize));
+                ctx.fillStyle = getSubLabelColor(subInfo, info.isMarked);
+                ctx.font = `500 ${lfs}px ${subLabelFont}`;
+                drawTrackedText(ctx, subInfo.shortText, cx, ly, 0, 'center');
+                if (!options.highQuality && subInfo.kind === 'holiday') {
+                  const lw = ctx.measureText(subInfo.shortText).width;
+                  subLabelHitBoxesRef.current.push({ dateKey: info.key, label: subInfo.text, x: cx, y: ly, w: Math.max(lw + 8 * u, colW * 0.72), h: Math.max(lfs + 8 * u, 16 * u) });
+                }
+              }
             });
             gy += rowH;
           });
@@ -3374,7 +3644,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           const headerH = style.layout === 'editorial' ? 68 * hSize * hLH : 48 * hSize * hLH;
           const dividerH = style.showDivider ? 22 * u : 10 * u;
           const weekdayH = style.showWeekdays ? 28 * bSize * Math.max(1, bLH * 0.78) : 0;
-          const rowH = 32 * bSize * bLH;
+          const rowH = (showSubLabels ? 42 : 32) * bSize * bLH;
           const subH = style.subtitle.trim() ? 30 * bSize : 0;
           boxH = headerH + dividerH + weekdayH + rows.length * rowH + subH;
           boxLeft = calAnchorX - boxW / 2;
@@ -3383,7 +3653,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           if (style.calBgOpacity > 0) {
             const px = 28 * u;
             const py = 22 * u;
-            drawCalendarBackdrop(ctx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity, blurredCanvas, textGlassBlur, u);
+            drawCalendarBackdrop(baseCtx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity, blurredCanvas, textGlassBlur, u);
           }
 
           let cursorY = boxTop;
@@ -3455,14 +3725,15 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
             }
           }
 
-          const cellMarkR = Math.min(colW * 0.34, rowH * 0.44, 17 * bSize);
+          const cellMarkR = Math.min(colW * 0.34, rowH * (showSubLabels ? 0.3 : 0.44), (showSubLabels ? 14.5 : 17) * bSize);
           rows.forEach((row) => {
             row.forEach((d, c) => {
               if (!d) return;
               const cx = boxLeft + colW * (c + 0.5);
-              const cy = cursorY + rowH * 0.42;
+              const cy = cursorY + rowH * (showSubLabels ? 0.34 : 0.42);
               const wk = isWeekendCol(c, style.weekStartsMonday);
               const info = getDateMarkInfo(year, month, d);
+              const subInfo = getSubLabel(year, month, d);
               if (!options.highQuality) {
                 dayHitBoxesRef.current.push({ dateKey: info.key, day: d, x: cx, y: cy, r: Math.max(cellMarkR * 1.15, 18 * u), isHoliday: info.isHoliday });
               }
@@ -3476,6 +3747,17 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                   : style.textColor;
               ctx.font = `${(wk && style.highlightWeekend) || info.isMarked ? '600' : '400'} ${Math.round(21 * bSize)}px ${font}`;
               drawTrackedText(ctx, String(d), cx, cy, bSpacing * 0.4, 'center');
+              if (subInfo) {
+                const ly = cy + 16.5 * bSize;
+                const lfs = Math.max(7, Math.round(9.5 * bSize));
+                ctx.fillStyle = getSubLabelColor(subInfo, info.isMarked);
+                ctx.font = `500 ${lfs}px ${subLabelFont}`;
+                drawTrackedText(ctx, subInfo.shortText, cx, ly, 0, 'center');
+                if (!options.highQuality && subInfo.kind === 'holiday') {
+                  const lw = ctx.measureText(subInfo.shortText).width;
+                  subLabelHitBoxesRef.current.push({ dateKey: info.key, label: subInfo.text, x: cx, y: ly, w: Math.max(lw + 8 * u, colW * 0.72), h: Math.max(lfs + 8 * u, 18 * u) });
+                }
+              }
             });
             cursorY += rowH;
           });
@@ -3492,17 +3774,31 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
         calBoundsRef.current = { x: boxLeft, y: boxTop, w: boxW, h: boxH };
       }
 
+      ctx.restore();
+      ctx = baseCtx;
+
+      if (textLayerCanvas) {
+        compositeWithOverlapContrast(baseCtx, textLayerCanvas, width, height, {
+          x: boxLeft - 48 * u,
+          y: boxTop - 48 * u,
+          w: boxW + 96 * u,
+          h: boxH + 96 * u,
+        });
+      }
+
       if (options.showGuides && activeDragLayer === 'calendar') {
-        ctx.strokeStyle = 'rgba(130, 180, 255, 0.9)';
-        ctx.lineWidth = 2.5 * u;
-        ctx.setLineDash([10 * u, 8 * u]);
-        ctx.strokeRect(boxLeft - 10 * u, boxTop - 10 * u, boxW + 20 * u, boxH + 20 * u);
-        ctx.setLineDash([]);
+        baseCtx.save();
+        baseCtx.strokeStyle = 'rgba(130, 180, 255, 0.9)';
+        baseCtx.lineWidth = 2.5 * u;
+        baseCtx.setLineDash([10 * u, 8 * u]);
+        baseCtx.strokeRect(boxLeft - 10 * u, boxTop - 10 * u, boxW + 20 * u, boxH + 20 * u);
+        baseCtx.setLineDash([]);
+        baseCtx.restore();
       }
       } finally {
         activeTextEffectState = null;
+        ctx = baseCtx;
       }
-      ctx.restore();
       }
 
       // 7. Global Grain
@@ -3522,7 +3818,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
         ...DEFAULT_ASCII_CARD_SETTINGS,
         ...(style.asciiCard || {}),
       };
-      if (effectiveAscii.enabled) {
+      if (effectiveAscii.enabled && !options.hideCalendarOnly) {
         applyAsciiCardEffect(ctx, width, height, effectiveAscii);
       }
 
@@ -3558,6 +3854,16 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       style.layout,
       style.dailyPreset,
       style.showCalendar !== false ? '1' : '0',
+      style.markHolidays ? 'mh1' : 'mh0',
+      style.markColor,
+      style.showHolidayLabels ? 'hl1' : 'hl0',
+      style.showLunarDates ? 'ld1' : 'ld0',
+      style.subLabelFontFamily ?? '',
+      (style.excludedSubLabelDates || []).join(','),
+      style.autoContrastOverlap ? 'ao1' : 'ao0',
+      style.holidayIncludeStatutory !== false ? 'hs1' : 'hs0',
+      style.holidayIncludeTraditional !== false ? 'ht1' : 'ht0',
+      style.holidayIncludeInternational !== false ? 'hi1' : 'hi0',
       style.bgColor,
       style.textColor,
       style.accentColor,
@@ -3802,6 +4108,16 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
     return null;
   };
 
+  const hitTestSubLabel = (px: number, py: number) => {
+    for (let i = subLabelHitBoxesRef.current.length - 1; i >= 0; i--) {
+      const box = subLabelHitBoxesRef.current[i];
+      if (Math.abs(px - box.x) <= box.w / 2 && Math.abs(py - box.y) <= box.h / 2) {
+        return box;
+      }
+    }
+    return null;
+  };
+
   const hitTestDay = (px: number, py: number) => {
     for (let i = dayHitBoxesRef.current.length - 1; i >= 0; i--) {
       const box = dayHitBoxesRef.current[i];
@@ -3838,6 +4154,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   };
 
   const startDrag = (clientX: number, clientY: number) => {
+    setSubLabelMenu(null);
     const p = toPreviewCoords(clientX, clientY);
     if (!p) return;
     let chosen: 'photo' | 'calendar' = 'photo';
@@ -3885,11 +4202,12 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
     }
     if (!activeDragLayer) {
       const p = toPreviewCoords(clientX, clientY);
-      const hit = p ? hitTestDay(p.x, p.y) : null;
-      const nextKey = hit ? hit.dateKey : null;
+      const subHit = p ? hitTestSubLabel(p.x, p.y) : null;
+      const hit = p && !subHit ? hitTestDay(p.x, p.y) : null;
+      const nextKey = subHit ? subHit.dateKey : hit ? hit.dateKey : null;
       if (nextKey !== hoveredDay) setHoveredDay(nextKey);
       let nextClickablePhoto = false;
-      if (p && !hit) {
+      if (p && !hit && !subHit) {
         if ((style.photoLayoutMode ?? 'single') === 'collage') {
           const cellIdx = hitTestCollageCell(p.x, p.y);
           nextClickablePhoto = cellIdx !== null && !images[cellIdx];
@@ -3935,6 +4253,16 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
     if (wasClick && typeof clientX === 'number' && typeof clientY === 'number') {
       const p = toPreviewCoords(clientX, clientY);
       if (p) {
+        const subHit = hitTestSubLabel(p.x, p.y);
+        if (subHit) {
+          setSubLabelMenu({
+            dateKey: subHit.dateKey,
+            label: subHit.label,
+            pctX: Math.max(12, Math.min(88, (subHit.x / Math.max(1, previewDims.w)) * 100)),
+            pctY: Math.max(10, Math.min(88, (subHit.y / Math.max(1, previewDims.h)) * 100)),
+          });
+          return;
+        }
         const hit = hitTestDay(p.x, p.y);
         if (hit) {
           toggleDateMark(hit);
@@ -4287,6 +4615,14 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
     const ordered = pingFang ? [pingFang, ...rest] : FONTS;
     return ordered.map(f => ({ value: f.value, label: f.name, fontFamily: f.value }));
   }, []);
+
+  const subLabelFontSelectOptions = useMemo(
+    () => [
+      { value: '', label: '跟随主体字体' },
+      ...CHINESE_SUB_LABEL_FONTS.map(f => ({ value: f.value, label: f.name, fontFamily: f.value })),
+    ],
+    []
+  );
 
   const monthSelectOptions = useMemo(
     () => Array.from({ length: 12 }, (_, i) => ({ value: i + 1, label: `${i + 1}月` })),
@@ -5023,9 +5359,110 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       ]}
                     />
                   </div>
+
                   <p className="text-[10px] opacity-55 leading-relaxed">
                     可直接在右侧预览区点击任意日期数字，添加或取消特殊日期标记。
                   </p>
+                </CollapsibleSection>
+
+                <CollapsibleSection
+                  title="节假日备注与农历"
+                  isDark={isDark}
+                  rightExtra={
+                    (style.excludedSubLabelDates?.length || 0) > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateStyle('excludedSubLabelDates', []);
+                          showToast('已恢复全部隐藏的节假日标注');
+                        }}
+                        className={`text-[10px] px-2 py-0.5 rounded-[6px] ${theme.btnBg}`}
+                      >
+                        恢复隐藏 · {style.excludedSubLabelDates?.length || 0}
+                      </button>
+                    ) : undefined
+                  }
+                  contentClassName="pt-3 space-y-3.5"
+                >
+                  <div className="space-y-2.5">
+                    <label className="flex items-center gap-2 text-[11px] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(style.showHolidayLabels)}
+                        onChange={(e) => updateStyle('showHolidayLabels', e.target.checked)}
+                        className={`rounded ${theme.checkboxCls}`}
+                      />
+                      <span>显示节假日备注</span>
+                    </label>
+                    <div
+                      className={`flex flex-wrap items-center gap-x-4 gap-y-2 pl-5 transition-opacity ${
+                        style.showHolidayLabels ? '' : 'opacity-40 pointer-events-none select-none'
+                      }`}
+                    >
+                      <label className="flex items-center gap-1.5 text-[10px] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          disabled={!style.showHolidayLabels}
+                          checked={style.holidayIncludeStatutory !== false}
+                          onChange={(e) => updateStyle('holidayIncludeStatutory', e.target.checked)}
+                          className={`rounded ${theme.checkboxCls}`}
+                        />
+                        <span>法定节假日</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 text-[10px] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          disabled={!style.showHolidayLabels}
+                          checked={style.holidayIncludeTraditional !== false}
+                          onChange={(e) => updateStyle('holidayIncludeTraditional', e.target.checked)}
+                          className={`rounded ${theme.checkboxCls}`}
+                        />
+                        <span>传统节日</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 text-[10px] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          disabled={!style.showHolidayLabels}
+                          checked={style.holidayIncludeInternational !== false}
+                          onChange={(e) => updateStyle('holidayIncludeInternational', e.target.checked)}
+                          className={`rounded ${theme.checkboxCls}`}
+                        />
+                        <span>国际/纪念日</span>
+                      </label>
+                    </div>
+                    <p className="text-[10px] opacity-55 pl-5 leading-relaxed">
+                      点击预览区中的节假日/特殊日期文字，可单独选择不显示。
+                    </p>
+                  </div>
+
+                  <div className={`border-t pt-3 space-y-1.5 ${isDark ? 'border-white/10' : 'border-black/10'}`}>
+                    <label className="flex items-center gap-2 text-[11px] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(style.showLunarDates)}
+                        onChange={(e) => updateStyle('showLunarDates', e.target.checked)}
+                        className={`rounded ${theme.checkboxCls}`}
+                      />
+                      <span>显示农历日期</span>
+                    </label>
+                    <p className="text-[10px] opacity-55 pl-5 leading-relaxed">
+                      同时开启时，节假日或特殊日期会自动覆盖当天农历。
+                    </p>
+                  </div>
+
+                  <div
+                    className={`border-t pt-3 space-y-2 transition-opacity ${
+                      isDark ? 'border-white/10' : 'border-black/10'
+                    } ${style.showHolidayLabels || style.showLunarDates ? '' : 'opacity-40 pointer-events-none select-none'}`}
+                  >
+                    <span className="text-[11px] opacity-70 block">中文字体（独立于主体字体）</span>
+                    <GlassSelect
+                      value={CHINESE_SUB_LABEL_FONTS.some(f => f.value === (style.subLabelFontFamily ?? '')) ? (style.subLabelFontFamily ?? '') : ''}
+                      options={subLabelFontSelectOptions}
+                      onChange={(val) => updateStyle('subLabelFontFamily', val)}
+                      isDark={isDark}
+                    />
+                  </div>
                 </CollapsibleSection>
 
                 <CollapsibleSection title="色彩与显示选项" isDark={isDark} contentClassName="pt-3 space-y-4">
@@ -5038,6 +5475,20 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                     >
                       <Wand2 size={10} /> 随图智能取色
                     </button>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="flex items-center gap-2 text-[11px] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(style.autoContrastOverlap)}
+                        onChange={(e) => updateStyle('autoContrastOverlap', e.target.checked)}
+                        className={`rounded ${theme.checkboxCls}`}
+                      />
+                      <span>重叠部分自动避色</span>
+                    </label>
+                    <p className="text-[10px] opacity-55 pl-5 leading-relaxed">
+                      实时检测文字与底图重叠处，仅在颜色相近区域自动切换清晰对比色。
+                    </p>
                   </div>
                   <div className="grid grid-cols-3 gap-2">
                     {[
@@ -6424,6 +6875,50 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                 height={previewDims.h}
                 className="w-full h-full object-contain block"
               />
+
+              {subLabelMenu && (
+                <div
+                  style={{
+                    left: `${subLabelMenu.pctX}%`,
+                    top: `${subLabelMenu.pctY}%`,
+                    transform: 'translate(-50%, calc(-100% - 10px))',
+                    ...glassDropdownStyle(isDark),
+                  }}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => e.stopPropagation()}
+                  onTouchStart={(e) => e.stopPropagation()}
+                  className="absolute z-30 flex items-center gap-1.5 px-2.5 py-1.5 rounded-[10px] text-[11px] whitespace-nowrap shadow-xl"
+                >
+                  <span className="opacity-75 font-medium max-w-[110px] truncate">{subLabelMenu.label}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const { dateKey, label } = subLabelMenu;
+                      const prevList = style.excludedSubLabelDates || [];
+                      if (!prevList.includes(dateKey)) {
+                        updateStyle('excludedSubLabelDates', [...prevList, dateKey]);
+                      }
+                      setSubLabelMenu(null);
+                      showToast(`已隐藏「${label}」`);
+                    }}
+                    className={`px-2 py-0.5 rounded-[6px] text-[10px] font-medium transition-colors ${
+                      isDark ? 'bg-white/15 hover:bg-white/25 text-white' : 'bg-black/10 hover:bg-black/20 text-black'
+                    }`}
+                  >
+                    不显示
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSubLabelMenu(null)}
+                    className={`p-0.5 rounded-[6px] opacity-60 hover:opacity-100 ${
+                      isDark ? 'hover:bg-white/10' : 'hover:bg-black/10'
+                    }`}
+                    title="取消"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              )}
 
               <div
                 onMouseEnter={() => setIsNearCornerActions(true)}
