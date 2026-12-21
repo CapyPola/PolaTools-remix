@@ -77,8 +77,11 @@ import {
 } from '../utils/asciiCardEffect';
 import {
   downloadLosslessPdf,
+  PDF_DPI_PRESETS,
   type LosslessPdfPage,
+  type PdfDpiPreset,
 } from '../utils/losslessPdf';
+import ImageCropModal, { type NormalizedCropRect } from './ImageCropModal';
 
 declare global {
   interface Window {
@@ -126,15 +129,122 @@ interface PhotoTransform {
 interface CalendarImageItem {
   id: string;
   name: string;
-  src: string;
-  img: HTMLImageElement;
+  src: string;            // Active (possibly cropped) full-res ObjectURL for export
+  origSrc: string;        // Uncropped original ObjectURL for non-destructive re-cropping
+  origWidth: number;
+  origHeight: number;
+  thumbSrc: string;       // Compact <=160px JPEG thumbnail for sidebar & filmstrip DOM lists
+  previewSrc: string;     // Downscaled <=1280px ObjectURL (or same as src if small)
+  previewImg: HTMLImageElement; // Fast pre-downscaled bitmap used during live preview
+  img: HTMLImageElement;  // Full-resolution bitmap used strictly for export
   width: number;
   height: number;
+  mimeType: string;
+  cropRect?: NormalizedCropRect | null;
   year: number;
   month: number; // 1..12
   day: number; // 1..31
   transform: PhotoTransform;
 }
+
+const safeRevokeUrl = (url: string | undefined, exclude?: Set<string>) => {
+  if (!url || !url.startsWith('blob:')) return;
+  if (exclude && exclude.has(url)) return;
+  try {
+    URL.revokeObjectURL(url);
+  } catch {
+    // ignore
+  }
+};
+
+const loadHtmlImage = (src: string): Promise<HTMLImageElement | null> =>
+  new Promise((resolve) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+
+const buildThumbAndPreview = async (
+  fullImg: HTMLImageElement,
+  fallbackSrc: string
+): Promise<{ thumbSrc: string; previewSrc: string; previewImg: HTMLImageElement }> => {
+  const natW = fullImg.naturalWidth || 1;
+  const natH = fullImg.naturalHeight || 1;
+
+  // Compact thumbnail (<=160px) for fast DOM rendering in sidebar & bottom filmstrip
+  const THUMB_MAX = 160;
+  const tScale = Math.min(1, THUMB_MAX / Math.max(natW, natH));
+  const tw = Math.max(1, Math.round(natW * tScale));
+  const th = Math.max(1, Math.round(natH * tScale));
+  const tCanvas = document.createElement('canvas');
+  tCanvas.width = tw;
+  tCanvas.height = th;
+  const tCtx = tCanvas.getContext('2d');
+  if (tCtx) {
+    tCtx.imageSmoothingEnabled = true;
+    tCtx.imageSmoothingQuality = 'medium';
+    tCtx.drawImage(fullImg, 0, 0, tw, th);
+  }
+  const thumbSrc = tCanvas.toDataURL('image/jpeg', 0.76);
+
+  // Downscaled preview bitmap (<=1280px) so live canvas filters/blurs/drags stay 60fps
+  const PREVIEW_MAX = 1280;
+  if (Math.max(natW, natH) <= PREVIEW_MAX) {
+    return { thumbSrc, previewSrc: fallbackSrc, previewImg: fullImg };
+  }
+  const pScale = PREVIEW_MAX / Math.max(natW, natH);
+  const pw = Math.max(1, Math.round(natW * pScale));
+  const ph = Math.max(1, Math.round(natH * pScale));
+  const pCanvas = document.createElement('canvas');
+  pCanvas.width = pw;
+  pCanvas.height = ph;
+  const pCtx = pCanvas.getContext('2d');
+  if (pCtx) {
+    pCtx.imageSmoothingEnabled = true;
+    pCtx.imageSmoothingQuality = 'high';
+    pCtx.drawImage(fullImg, 0, 0, pw, ph);
+  }
+  const previewBlob = await new Promise<Blob | null>((resolve) =>
+    pCanvas.toBlob(resolve, 'image/webp', 0.88)
+  );
+  if (previewBlob) {
+    const previewSrc = URL.createObjectURL(previewBlob);
+    const loaded = await loadHtmlImage(previewSrc);
+    if (loaded) {
+      return { thumbSrc, previewSrc, previewImg: loaded };
+    }
+    safeRevokeUrl(previewSrc);
+  }
+  return { thumbSrc, previewSrc: fallbackSrc, previewImg: fullImg };
+};
+
+/**
+ * Computes a photo scale so the entire image fits inside the card with balanced
+ * margins according to its aspect ratio (never 100% full-bleed on initial upload).
+ */
+const computeAdaptiveFitScale = (
+  imgW: number,
+  imgH: number,
+  cardW: number,
+  cardH: number,
+  photoFit: 'cover' | 'contain',
+  marginRatio = 0.86
+): number => {
+  if (imgW <= 0 || imgH <= 0 || cardW <= 0 || cardH <= 0) return marginRatio;
+  const imgRatio = imgW / imgH;
+  const cardRatio = cardW / cardH;
+  let fitScale = marginRatio;
+  if (photoFit === 'cover') {
+    if (imgRatio > cardRatio) {
+      fitScale = marginRatio * (cardRatio / imgRatio);
+    } else {
+      fitScale = marginRatio * (imgRatio / cardRatio);
+    }
+  }
+  return Number(Math.max(0.25, Math.min(0.92, fitScale)).toFixed(2));
+};
 
 interface CalendarStyleState {
   // Card base
@@ -1790,7 +1900,8 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   const [isNearCornerActions, setIsNearCornerActions] = useState<boolean>(false);
   const [dragReorderIdx, setDragReorderIdx] = useState<number | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
-  const [exportFormat, setExportFormat] = useState<'image/jpeg' | 'image/png' | 'application/pdf'>('image/png');
+  const [exportFormat, setExportFormat] = useState<'image/jpeg' | 'image/png'>('image/png');
+  const [pdfDpiPreset, setPdfDpiPreset] = useCachedState<PdfDpiPreset>('calendar:pdfDpiPreset', 'lossless');
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [exportProgress, setExportProgress] = useState<string>('');
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
@@ -1802,6 +1913,8 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   const [isVaultOpen, setIsVaultOpen] = useState<boolean>(false);
   const [vaultTab, setVaultTab] = useState<VaultKind>('monthly');
   const [vaultSelectedIds, setVaultSelectedIds] = useState<string[]>([]);
+  const [isCropModalOpen, setIsCropModalOpen] = useState<boolean>(false);
+  const [cropModalBatchMode, setCropModalBatchMode] = useState<boolean>(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -1816,6 +1929,39 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   const collageCellBoundsRef = useRef<Array<{ index: number; x: number; y: number; w: number; h: number }>>([]);
   const dayHitBoxesRef = useRef<Array<{ dateKey: string; day: number; x: number; y: number; r: number; isHoliday: boolean }>>([]);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const animStateRef = useRef<{
+    tx: number;
+    ty: number;
+    scale: number;
+    rotation: number;
+    photoRadius: number;
+    photoBorder: number;
+    photoShadow: number;
+    photoShadowBlur: number;
+    photoOpacity: number;
+    photoOverlayOpacity: number;
+    textureOpacity: number;
+    grain: number;
+    vignette: number;
+    calX: number;
+    calY: number;
+    headerScale: number;
+    headerLetterSpacing: number;
+    headerLineHeight: number;
+    bodyScale: number;
+    bodyLetterSpacing: number;
+    bodyLineHeight: number;
+    calBgOpacity: number;
+    calBgRadius: number;
+    textOpacity: number;
+    textSaturation: number;
+    textGlassBlur: number;
+    collageGap: number;
+  } | null>(null);
+  const prevFrameCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const crossfadeRef = useRef<{ startMs: number; durationMs: number } | null>(null);
+  const lastDiscreteKeyRef = useRef<string | null>(null);
+  const lastPreviewDimsRef = useRef<{ w: number; h: number } | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -1880,7 +2026,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   const uiPanelStyle = glassPanelStyle(isDark);
 
   const previewDims = useMemo(() => {
-    const MAX_PREVIEW_SIZE = 1200;
+    const MAX_PREVIEW_SIZE = 1024;
     if (canvasSize.w <= MAX_PREVIEW_SIZE && canvasSize.h <= MAX_PREVIEW_SIZE) {
       return { w: canvasSize.w, h: canvasSize.h };
     }
@@ -1923,11 +2069,27 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       });
       setFrontStyle(applyDailyDefaults);
       setBackStyle(applyDailyDefaults);
-      const fullTransform: PhotoTransform = { x: 0, y: 0, scale: 1, rotation: 0 };
-      setFrontDefaultTransform(fullTransform);
-      setBackDefaultTransform(fullTransform);
-      setFrontImages(prev => prev.map(item => ({ ...item, transform: { ...fullTransform } })));
-      setBackImages(prev => prev.map(item => ({ ...item, transform: { ...fullTransform } })));
+      const defaultFitTransform: PhotoTransform = { x: 0, y: 0, scale: 0.86, rotation: 0 };
+      setFrontDefaultTransform(defaultFitTransform);
+      setBackDefaultTransform(defaultFitTransform);
+      setFrontImages(prev => prev.map(item => ({
+        ...item,
+        transform: {
+          x: 0,
+          y: 0,
+          scale: computeAdaptiveFitScale(item.width, item.height, DAILY_FIXED_SIZE.w, DAILY_FIXED_SIZE.h, 'cover', 0.86),
+          rotation: 0,
+        },
+      })));
+      setBackImages(prev => prev.map(item => ({
+        ...item,
+        transform: {
+          x: 0,
+          y: 0,
+          scale: computeAdaptiveFitScale(item.width, item.height, DAILY_FIXED_SIZE.w, DAILY_FIXED_SIZE.h, 'cover', 0.86),
+          rotation: 0,
+        },
+      })));
     } else {
       // Restore balanced monthly editorial position
       const applyMonthlyDefaults = (prev: CalendarStyleState): CalendarStyleState => ({
@@ -2103,58 +2265,65 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
     const baseMonth = existingCount > 0 ? images[existingCount - 1].month : defaultMonth;
     const baseDay = existingCount > 0 ? images[existingCount - 1].day : defaultDay;
     const isCollage = (style.photoLayoutMode ?? 'single') === 'collage';
-    const initialTransform: PhotoTransform = calendarMode === 'daily' || isCollage
-      ? { x: 0, y: 0, scale: 1, rotation: 0 }
-      : { ...defaultTransform };
 
     Promise.all(
-      imageFiles.map((file, idx) =>
-        new Promise<CalendarImageItem | null>((resolve) => {
-          const reader = new FileReader();
-          reader.onload = (ev) => {
-            const src = ev.target?.result as string;
-            if (!src) {
-              resolve(null);
-              return;
-            }
-            const img = new Image();
-            img.onload = () => {
-              const offset = autoIncrementDate ? (existingCount > 0 ? idx + 1 : idx) : 0;
-              let itemYear = baseYear;
-              let itemMonth = baseMonth;
-              let itemDay = baseDay;
+      imageFiles.map(async (file, idx): Promise<CalendarImageItem | null> => {
+        const origSrc = URL.createObjectURL(file);
+        const fullImg = await loadHtmlImage(origSrc);
+        if (!fullImg) {
+          safeRevokeUrl(origSrc);
+          return null;
+        }
+        const { thumbSrc, previewSrc, previewImg } = await buildThumbAndPreview(fullImg, origSrc);
 
-              if (calendarMode === 'daily') {
-                const nextDt = addDaysToDate(baseYear, baseMonth, baseDay, offset);
-                itemYear = nextDt.year;
-                itemMonth = nextDt.month;
-                itemDay = nextDt.day;
-              } else {
-                const totalMonths = baseYear * 12 + (baseMonth - 1) + offset;
-                itemYear = Math.floor(totalMonths / 12);
-                itemMonth = (totalMonths % 12) + 1;
-              }
+        const offset = autoIncrementDate ? (existingCount > 0 ? idx + 1 : idx) : 0;
+        let itemYear = baseYear;
+        let itemMonth = baseMonth;
+        let itemDay = baseDay;
 
-              resolve({
-                id: `${Date.now()}-${existingCount + idx}-${Math.random().toString(36).slice(2, 7)}`,
-                name: file.name,
-                src,
-                img,
-                width: img.naturalWidth,
-                height: img.naturalHeight,
-                year: itemYear,
-                month: itemMonth,
-                day: itemDay,
-                transform: { ...initialTransform },
-              });
-            };
-            img.onerror = () => resolve(null);
-            img.src = src;
-          };
-          reader.onerror = () => resolve(null);
-          reader.readAsDataURL(file);
-        })
-      )
+        if (calendarMode === 'daily') {
+          const nextDt = addDaysToDate(baseYear, baseMonth, baseDay, offset);
+          itemYear = nextDt.year;
+          itemMonth = nextDt.month;
+          itemDay = nextDt.day;
+        } else {
+          const totalMonths = baseYear * 12 + (baseMonth - 1) + offset;
+          itemYear = Math.floor(totalMonths / 12);
+          itemMonth = (totalMonths % 12) + 1;
+        }
+
+        const itemScale = isCollage
+          ? 1
+          : computeAdaptiveFitScale(
+              fullImg.naturalWidth,
+              fullImg.naturalHeight,
+              canvasSize.w,
+              canvasSize.h,
+              style.photoFit,
+              0.86
+            );
+
+        return {
+          id: `${Date.now()}-${existingCount + idx}-${Math.random().toString(36).slice(2, 7)}`,
+          name: file.name,
+          src: origSrc,
+          origSrc,
+          origWidth: fullImg.naturalWidth,
+          origHeight: fullImg.naturalHeight,
+          thumbSrc,
+          previewSrc,
+          previewImg,
+          img: fullImg,
+          width: fullImg.naturalWidth,
+          height: fullImg.naturalHeight,
+          mimeType: file.type || 'image/jpeg',
+          cropRect: null,
+          year: itemYear,
+          month: itemMonth,
+          day: itemDay,
+          transform: { x: 0, y: 0, scale: itemScale, rotation: 0 },
+        };
+      })
     ).then((loaded) => {
       const validItems = loaded.filter((item): item is CalendarImageItem => item !== null);
       if (validItems.length === 0) return;
@@ -2222,7 +2391,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       showToast('请先上传至少一张照片');
       return;
     }
-    const pal = extractPhotoPalette(srcItem.img);
+    const pal = extractPhotoPalette(srcItem.previewImg || srcItem.img);
     setStyle(prev => ({
       ...prev,
       textColor: pal.textColor,
@@ -2235,12 +2404,128 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   const deleteImage = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     setImages(prev => {
+      const target = prev.find(item => item.id === id);
+      if (target) {
+        safeRevokeUrl(target.origSrc);
+        if (target.src !== target.origSrc) safeRevokeUrl(target.src);
+        if (target.previewSrc !== target.src && target.previewSrc !== target.origSrc) {
+          safeRevokeUrl(target.previewSrc);
+        }
+      }
       const next = prev.filter(item => item.id !== id);
       if (activeImageId === id) {
         setActiveImageId(next.length > 0 ? next[0].id : null);
       }
       return next;
     });
+  };
+
+  const handleApplyCrops = async (results: Record<string, NormalizedCropRect | null>) => {
+    const ids = Object.keys(results);
+    if (ids.length === 0) return;
+
+    const updates = new Map<string, Partial<CalendarImageItem>>();
+    const urlsToRevoke: string[] = [];
+
+    for (const item of images) {
+      if (!(item.id in results)) continue;
+      const rect = results[item.id];
+
+      if (!rect) {
+        // Restore full uncropped original image
+        if (item.cropRect) {
+          const origImg = await loadHtmlImage(item.origSrc);
+          if (!origImg) continue;
+          const { thumbSrc, previewSrc, previewImg } = await buildThumbAndPreview(origImg, item.origSrc);
+          if (item.src !== item.origSrc) urlsToRevoke.push(item.src);
+          if (item.previewSrc !== item.src && item.previewSrc !== item.origSrc && item.previewSrc !== previewSrc) {
+            urlsToRevoke.push(item.previewSrc);
+          }
+          updates.set(item.id, {
+            src: item.origSrc,
+            img: origImg,
+            width: origImg.naturalWidth,
+            height: origImg.naturalHeight,
+            thumbSrc,
+            previewSrc,
+            previewImg,
+            cropRect: null,
+            transform: {
+              x: 0,
+              y: 0,
+              scale: (style.photoLayoutMode ?? 'single') === 'collage'
+                ? 1
+                : computeAdaptiveFitScale(origImg.naturalWidth, origImg.naturalHeight, canvasSize.w, canvasSize.h, style.photoFit, 0.86),
+              rotation: 0,
+            },
+          });
+        }
+        continue;
+      }
+
+      // Crop from uncropped original image at full native resolution
+      const origImg = await loadHtmlImage(item.origSrc);
+      if (!origImg) continue;
+      const sx = Math.max(0, Math.round(rect.x * origImg.naturalWidth));
+      const sy = Math.max(0, Math.round(rect.y * origImg.naturalHeight));
+      const sw = Math.max(1, Math.min(origImg.naturalWidth - sx, Math.round(rect.w * origImg.naturalWidth)));
+      const sh = Math.max(1, Math.min(origImg.naturalHeight - sy, Math.round(rect.h * origImg.naturalHeight)));
+
+      const cCanvas = document.createElement('canvas');
+      cCanvas.width = sw;
+      cCanvas.height = sh;
+      const cCtx = cCanvas.getContext('2d');
+      if (!cCtx) continue;
+      cCtx.imageSmoothingEnabled = true;
+      cCtx.imageSmoothingQuality = 'high';
+      cCtx.drawImage(origImg, sx, sy, sw, sh, 0, 0, sw, sh);
+
+      const outMime = item.mimeType === 'image/png' ? 'image/png' : 'image/jpeg';
+      const croppedBlob = await new Promise<Blob | null>((resolve) =>
+        cCanvas.toBlob(resolve, outMime, outMime === 'image/jpeg' ? 0.95 : undefined)
+      );
+      if (!croppedBlob) continue;
+
+      const croppedSrc = URL.createObjectURL(croppedBlob);
+      const croppedImg = await loadHtmlImage(croppedSrc);
+      if (!croppedImg) {
+        safeRevokeUrl(croppedSrc);
+        continue;
+      }
+      const { thumbSrc, previewSrc, previewImg } = await buildThumbAndPreview(croppedImg, croppedSrc);
+
+      if (item.src !== item.origSrc) urlsToRevoke.push(item.src);
+      if (item.previewSrc !== item.src && item.previewSrc !== item.origSrc) {
+        urlsToRevoke.push(item.previewSrc);
+      }
+
+      updates.set(item.id, {
+        src: croppedSrc,
+        img: croppedImg,
+        width: sw,
+        height: sh,
+        thumbSrc,
+        previewSrc,
+        previewImg,
+        cropRect: rect,
+        transform: {
+          x: 0,
+          y: 0,
+          scale: (style.photoLayoutMode ?? 'single') === 'collage'
+            ? 1
+            : computeAdaptiveFitScale(sw, sh, canvasSize.w, canvasSize.h, style.photoFit, 0.86),
+          rotation: 0,
+        },
+      });
+    }
+
+    if (updates.size > 0) {
+      setImages((prev) => prev.map((it) => (updates.has(it.id) ? { ...it, ...updates.get(it.id)! } : it)));
+      window.setTimeout(() => {
+        urlsToRevoke.forEach((u) => safeRevokeUrl(u));
+      }, 400);
+      showToast(updates.size > 1 ? `已统一裁切 ${updates.size} 张图片` : '已完成图片裁切');
+    }
   };
 
   // --- CORE CANVAS RENDERER ---
@@ -2254,8 +2539,9 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       month: number,
       day: number,
       transform: PhotoTransform,
-      options: { highQuality: boolean; showGuides: boolean }
+      options: { highQuality: boolean; showGuides: boolean; styleOverride?: CalendarStyleState }
     ) => {
+      ((style: CalendarStyleState) => {
       const u = Math.min(width, height) / 1000;
       ctx.save();
       if (options.highQuality) {
@@ -2400,17 +2686,40 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       const fx = -totalFrameW / 2;
       const fy = -totalFrameH / 2;
 
+      const hasOpaqueFrame = isFilm || (!isCircle && style.photoBorder > 0);
       if (style.photoShadow > 0) {
-        ctx.save();
-        ctx.shadowColor = `rgba(0,0,0,${style.photoShadow})`;
-        ctx.shadowBlur = style.photoShadowBlur * u;
-        ctx.shadowOffsetX = 0;
-        ctx.shadowOffsetY = 10 * u;
-        buildOuterPath(fx, fy, totalFrameW, totalFrameH);
-        ctx.fillStyle = isFilm ? '#161618' : (!isCircle && style.photoBorder > 0 ? style.photoBorderColor : 'rgba(0,0,0,0.01)');
-        ctx.fill();
-        ctx.restore();
-      } else if (isFilm || (!isCircle && style.photoBorder > 0)) {
+        const baseBlur = style.photoShadowBlur > 0 ? style.photoShadowBlur : 32;
+        const shadowBlurPx = Math.max(10, baseBlur) * u;
+        const shadowAlpha = Math.min(0.92, style.photoShadow);
+        const shadowOffsetY = (4 + style.photoShadow * 14) * u;
+        if (hasOpaqueFrame) {
+          ctx.save();
+          ctx.shadowColor = `rgba(0,0,0,${shadowAlpha})`;
+          ctx.shadowBlur = shadowBlurPx;
+          ctx.shadowOffsetX = 0;
+          ctx.shadowOffsetY = shadowOffsetY;
+          buildOuterPath(fx, fy, totalFrameW, totalFrameH);
+          ctx.fillStyle = isFilm ? '#161618' : style.photoBorderColor;
+          ctx.fill();
+          ctx.restore();
+        } else {
+          // Cast full-opacity shadow outside the frame via evenodd clip so borderless/circle
+          // photos never suffer from 0.01-alpha shadow attenuation or interior darkening.
+          const pad = shadowBlurPx * 3 + Math.abs(shadowOffsetY) + 40 * u;
+          ctx.save();
+          buildOuterPath(fx, fy, totalFrameW, totalFrameH);
+          ctx.rect(fx - pad, fy - pad, totalFrameW + pad * 2, totalFrameH + pad * 2);
+          ctx.clip('evenodd');
+          ctx.shadowColor = `rgba(0,0,0,${shadowAlpha})`;
+          ctx.shadowBlur = shadowBlurPx;
+          ctx.shadowOffsetX = 0;
+          ctx.shadowOffsetY = shadowOffsetY;
+          buildOuterPath(fx, fy, totalFrameW, totalFrameH);
+          ctx.fillStyle = '#000000';
+          ctx.fill();
+          ctx.restore();
+        }
+      } else if (hasOpaqueFrame) {
         buildOuterPath(fx, fy, totalFrameW, totalFrameH);
         ctx.fillStyle = isFilm ? '#161618' : style.photoBorderColor;
         ctx.fill();
@@ -2482,7 +2791,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
               const ox = (slotImg.transform.x / 100) * cell.w;
               const oy = (slotImg.transform.y / 100) * cell.h;
               targetCtx.drawImage(
-                slotImg.img,
+                options.highQuality ? slotImg.img : slotImg.previewImg,
                 cell.x + (cell.w - dw) / 2 + ox,
                 cell.y + (cell.h - dh) / 2 + oy,
                 dw,
@@ -2524,14 +2833,20 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
             if (imgRatio > 1) dw = photoDrawH * imgRatio;
             else dh = photoDrawW / imgRatio;
             targetCtx.drawImage(
-              targetImg.img,
+              options.highQuality ? targetImg.img : targetImg.previewImg,
               originX + (photoDrawW - dw) / 2,
               originY + (photoDrawH - dh) / 2,
               dw,
               dh
             );
           } else {
-            targetCtx.drawImage(targetImg.img, originX, originY, photoDrawW, photoDrawH);
+            targetCtx.drawImage(
+              options.highQuality ? targetImg.img : targetImg.previewImg,
+              originX,
+              originY,
+              photoDrawW,
+              photoDrawH
+            );
           }
           targetCtx.filter = 'none';
         } else {
@@ -3212,31 +3527,237 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       }
 
       ctx.restore();
+      })(options.styleOverride ?? style);
     },
     [style, calendarMode, noiseCanvas, activeDragLayer, images, defaultTransform]
   );
 
-  // Live preview render
+  // Smooth live preview render (numeric easing + discrete crossfade; direct canvas drags stay 1:1)
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    canvas.width = previewDims.w;
-    canvas.height = previewDims.h;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    renderCalendarToCtx(
-      ctx,
-      previewDims.w,
-      previewDims.h,
-      activeImage,
+    const discreteKey = [
+      activeImage?.id ?? 'none',
+      calendarMode,
+      activeSide,
       currentYear,
       currentMonth,
       currentDay,
-      currentTransform,
-      { highQuality: false, showGuides: true }
-    );
-  }, [previewDims, activeImage, currentYear, currentMonth, currentDay, currentTransform, renderCalendarToCtx, fontsVersion]);
+      style.photoFit,
+      style.photoFilter,
+      style.cardTexture,
+      style.edgeStyle,
+      style.tapeStyle,
+      style.tapeColor,
+      style.stampStyle,
+      style.stampColor,
+      style.lightLeak,
+      style.layout,
+      style.dailyPreset,
+      style.showCalendar !== false ? '1' : '0',
+      style.bgColor,
+      style.textColor,
+      style.accentColor,
+      style.weekendColor,
+      style.photoBorderColor,
+      style.polaroidBottom ? '1' : '0',
+      style.photoLayoutMode ?? 'single',
+      style.collageLayout ?? '2h',
+      style.asciiCard?.enabled ? 'a1' : 'a0',
+      style.asciiCard?.activePreset ?? '',
+      style.asciiCard?.charSet ?? '',
+      style.asciiCard?.distribution ?? '',
+      style.asciiCard?.invert ? '1' : '0',
+      style.asciiCard?.useImageColor ? '1' : '0',
+      style.asciiCard?.color ?? '',
+      fontsVersion,
+    ].join('|');
+
+    const target = {
+      tx: currentTransform.x,
+      ty: currentTransform.y,
+      scale: currentTransform.scale,
+      rotation: currentTransform.rotation,
+      photoRadius: style.photoRadius,
+      photoBorder: style.photoBorder,
+      photoShadow: style.photoShadow,
+      photoShadowBlur: style.photoShadowBlur,
+      photoOpacity: style.photoOpacity,
+      photoOverlayOpacity: style.photoOverlayOpacity,
+      textureOpacity: style.textureOpacity,
+      grain: style.grain,
+      vignette: style.vignette,
+      calX: style.calX,
+      calY: style.calY,
+      headerScale: style.headerScale,
+      headerLetterSpacing: style.headerLetterSpacing,
+      headerLineHeight: style.headerLineHeight,
+      bodyScale: style.bodyScale,
+      bodyLetterSpacing: style.bodyLetterSpacing,
+      bodyLineHeight: style.bodyLineHeight,
+      calBgOpacity: style.calBgOpacity,
+      calBgRadius: style.calBgRadius,
+      textOpacity: style.textOpacity ?? 1,
+      textSaturation: style.textSaturation ?? 1,
+      textGlassBlur: style.textGlassBlur ?? 0,
+      collageGap: style.collageGap ?? 10,
+    };
+
+    const canvas = canvasRef.current;
+    const dimsChanged =
+      !lastPreviewDimsRef.current ||
+      lastPreviewDimsRef.current.w !== previewDims.w ||
+      lastPreviewDimsRef.current.h !== previewDims.h;
+    lastPreviewDimsRef.current = { w: previewDims.w, h: previewDims.h };
+
+    // Capture a snapshot of the previous frame for smooth crossfade on discrete changes (presets, filters, resets, image switch)
+    if (
+      !prefersReducedMotion &&
+      !dimsChanged &&
+      activeDragLayer === null &&
+      lastDiscreteKeyRef.current !== null &&
+      lastDiscreteKeyRef.current !== discreteKey &&
+      canvas &&
+      canvas.width > 0 &&
+      canvas.height > 0
+    ) {
+      let snap = prevFrameCanvasRef.current;
+      if (!snap) {
+        snap = document.createElement('canvas');
+        prevFrameCanvasRef.current = snap;
+      }
+      if (snap.width !== previewDims.w) snap.width = previewDims.w;
+      if (snap.height !== previewDims.h) snap.height = previewDims.h;
+      const sCtx = snap.getContext('2d');
+      if (sCtx) {
+        sCtx.clearRect(0, 0, snap.width, snap.height);
+        sCtx.drawImage(canvas, 0, 0);
+        crossfadeRef.current = { startMs: performance.now(), durationMs: 240 };
+      }
+    } else if (dimsChanged) {
+      crossfadeRef.current = null;
+    }
+    lastDiscreteKeyRef.current = discreteKey;
+
+    if (!animStateRef.current || prefersReducedMotion || dimsChanged) {
+      animStateRef.current = { ...target };
+    }
+
+    let rafId = 0;
+    let lastMs = performance.now();
+    let disposed = false;
+
+    const tick = (nowMs: number) => {
+      if (disposed) return;
+      const c = canvasRef.current;
+      if (!c) return;
+      if (c.width !== previewDims.w) c.width = previewDims.w;
+      if (c.height !== previewDims.h) c.height = previewDims.h;
+      const ctx = c.getContext('2d');
+      if (!ctx) return;
+
+      const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) / 1000));
+      lastMs = nowMs;
+      const anim = animStateRef.current!;
+
+      // Fast crisp ease-out damping (~260ms settle), keeping direct canvas drags 1:1
+      const factor = prefersReducedMotion ? 1 : 1 - Math.exp(-16 * dt);
+      let stillMoving = false;
+      (Object.keys(target) as Array<keyof typeof target>).forEach((k) => {
+        const tVal = target[k];
+        if (
+          (activeDragLayer === 'photo' && (k === 'tx' || k === 'ty')) ||
+          (activeDragLayer === 'calendar' && (k === 'calX' || k === 'calY'))
+        ) {
+          anim[k] = tVal;
+          return;
+        }
+        const diff = tVal - anim[k];
+        if (Math.abs(diff) > 0.001) {
+          anim[k] += diff * factor;
+          stillMoving = true;
+        } else {
+          anim[k] = tVal;
+        }
+      });
+
+      const animTransform: PhotoTransform = {
+        x: anim.tx,
+        y: anim.ty,
+        scale: anim.scale,
+        rotation: anim.rotation,
+      };
+      const animStyle: CalendarStyleState = {
+        ...style,
+        photoRadius: anim.photoRadius,
+        photoBorder: anim.photoBorder,
+        photoShadow: anim.photoShadow,
+        photoShadowBlur: anim.photoShadowBlur,
+        photoOpacity: anim.photoOpacity,
+        photoOverlayOpacity: anim.photoOverlayOpacity,
+        textureOpacity: anim.textureOpacity,
+        grain: anim.grain,
+        vignette: anim.vignette,
+        calX: anim.calX,
+        calY: anim.calY,
+        headerScale: anim.headerScale,
+        headerLetterSpacing: anim.headerLetterSpacing,
+        headerLineHeight: anim.headerLineHeight,
+        bodyScale: anim.bodyScale,
+        bodyLetterSpacing: anim.bodyLetterSpacing,
+        bodyLineHeight: anim.bodyLineHeight,
+        calBgOpacity: anim.calBgOpacity,
+        calBgRadius: anim.calBgRadius,
+        textOpacity: anim.textOpacity,
+        textSaturation: anim.textSaturation,
+        textGlassBlur: anim.textGlassBlur,
+        collageGap: anim.collageGap,
+      };
+
+      ctx.clearRect(0, 0, previewDims.w, previewDims.h);
+      renderCalendarToCtx(
+        ctx,
+        previewDims.w,
+        previewDims.h,
+        activeImage,
+        currentYear,
+        currentMonth,
+        currentDay,
+        animTransform,
+        { highQuality: false, showGuides: true, styleOverride: animStyle }
+      );
+
+      // Blend fading previous frame snapshot for discrete effect / preset / reset transitions
+      let fading = false;
+      const cf = crossfadeRef.current;
+      if (cf && prevFrameCanvasRef.current && !prefersReducedMotion) {
+        const progress = Math.min(1, (nowMs - cf.startMs) / cf.durationMs);
+        if (progress < 1) {
+          const eased = 1 - Math.pow(1 - progress, 3);
+          ctx.save();
+          ctx.globalAlpha = 1 - eased;
+          ctx.drawImage(prevFrameCanvasRef.current, 0, 0);
+          ctx.restore();
+          fading = true;
+        } else {
+          crossfadeRef.current = null;
+        }
+      }
+
+      if (stillMoving || fading) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      disposed = true;
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [previewDims, activeImage, activeSide, calendarMode, currentYear, currentMonth, currentDay, currentTransform, renderCalendarToCtx, style, activeDragLayer, fontsVersion]);
 
   // --- DRAG INTERACTION ---
   const toPreviewCoords = (clientX: number, clientY: number) => {
@@ -3583,26 +4104,6 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
     setExportProgress('生成中...');
     try {
       const dateKey = `${formatDateKey(calendarMode, currentYear, currentMonth, currentDay)}${sideSuffix}`;
-      if (exportFormat === 'application/pdf') {
-        const rendered = await renderCardBlob(activeImage, currentYear, currentMonth, currentDay, currentTransform, 'image/png');
-        if (rendered) {
-          await downloadLosslessPdf(
-            [
-              {
-                blob: rendered.blob,
-                ext: 'png',
-                width: canvasSize.w,
-                height: canvasSize.h,
-                title: dateKey,
-              },
-            ],
-            `${dateKey}.pdf`
-          );
-          showToast(`已导出无损 PDF：${dateKey}.pdf`);
-        }
-        return;
-      }
-
       const rendered = await renderCardBlob(activeImage, currentYear, currentMonth, currentDay, currentTransform);
       if (rendered) {
         const ext = exportFormat === 'image/png' ? 'png' : 'jpg';
@@ -3623,43 +4124,6 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
 
   const handleBatchExport = async () => {
     if (images.length === 0) return;
-    if (exportFormat === 'application/pdf') {
-      setIsProcessing(true);
-      try {
-        const sorted = [...images].sort((a, b) => {
-          if (a.year !== b.year) return a.year - b.year;
-          if (a.month !== b.month) return a.month - b.month;
-          return a.day - b.day;
-        });
-        const pages: LosslessPdfPage[] = [];
-        for (let i = 0; i < sorted.length; i++) {
-          const item = sorted[i];
-          setExportProgress(`PDF ${i + 1}/${sorted.length}`);
-          const rendered = await renderCardBlob(item, item.year, item.month, item.day, item.transform, 'image/png');
-          if (rendered) {
-            pages.push({
-              blob: rendered.blob,
-              ext: 'png',
-              width: canvasSize.w,
-              height: canvasSize.h,
-              title: `${formatDateKey(calendarMode, item.year, item.month, item.day)}${sideSuffix}`,
-            });
-          }
-        }
-        if (pages.length > 0) {
-          const fileLabel = `${calendarMode === 'daily' ? '日历' : '月历'}${sideSuffix}_${formatDateKey('daily', now.getFullYear(), now.getMonth() + 1, now.getDate())}.pdf`;
-          await downloadLosslessPdf(pages, fileLabel);
-          showToast(`已导出 ${pages.length} 页无损 PDF`);
-        }
-      } catch {
-        showToast('无损 PDF 导出失败，请重试');
-      } finally {
-        setIsProcessing(false);
-        setExportProgress('');
-      }
-      return;
-    }
-
     if (!window.JSZip) {
       await handleDownloadCurrent();
       return;
@@ -3752,13 +4216,15 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
         height: item.height,
         title: item.dateKey,
       }));
+      const presetLabel = PDF_DPI_PRESETS.find((p) => p.value === pdfDpiPreset)?.label || '无损导出';
+      const dpiTag = pdfDpiPreset === 'lossless' ? '无损' : `${pdfDpiPreset}dpi`;
       const baseName = kind === 'daily' ? '日历仓库' : '月历仓库';
       const suffix = onlySelected ? `合并_${items.length}页` : '完整版';
-      const filename = `${baseName}_${suffix}_${formatDateKey('daily', now.getFullYear(), now.getMonth() + 1, now.getDate())}.pdf`;
-      await downloadLosslessPdf(pages, filename);
-      showToast(`已导出 ${items.length} 页无损 PDF`);
+      const filename = `${baseName}_${suffix}_${dpiTag}_${formatDateKey('daily', now.getFullYear(), now.getMonth() + 1, now.getDate())}.pdf`;
+      await downloadLosslessPdf(pages, filename, pdfDpiPreset);
+      showToast(`已导出 ${items.length} 页 PDF（${presetLabel}）`);
     } catch {
-      showToast('无损 PDF 合成失败，请重试');
+      showToast('PDF 合成失败，请重试');
     } finally {
       setIsProcessing(false);
       setExportProgress('');
@@ -3859,6 +4325,25 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* IMAGE CROP MODAL (SINGLE & BATCH UNIFIED RATIO) */}
+      <ImageCropModal
+        open={isCropModalOpen}
+        isDark={isDark}
+        images={images}
+        initialImageId={activeImageId}
+        canvasRatio={canvasSize.w / Math.max(1, canvasSize.h)}
+        canvasRatioLabel={
+          calendarMode === 'daily'
+            ? '88×107'
+            : !isCustomSize
+              ? (SIZE_PRESETS.find((p) => p.id === sizePresetId)?.ratioLabel || `${customRatioW}:${customRatioH}`)
+              : `${customRatioW}:${customRatioH}`
+        }
+        initialBatchMode={cropModalBatchMode}
+        onClose={() => setIsCropModalOpen(false)}
+        onApply={handleApplyCrops}
+      />
 
       {/* FULL SCREEN PREVIEW MODAL */}
       {previewSrc && (
@@ -3966,28 +4451,32 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                         <Download size={13} />
                         ZIP ({activeVaultList.length})
                       </button>
+                      <div className="w-[132px] shrink-0" title="选择合并导出 PDF 的分辨率预设">
+                        <GlassSelect<PdfDpiPreset>
+                          value={pdfDpiPreset}
+                          onChange={setPdfDpiPreset}
+                          options={PDF_DPI_PRESETS}
+                          isDark={isDark}
+                          compact
+                          triggerClassName="h-[30px] px-3 rounded-xl text-xs whitespace-nowrap"
+                        />
+                      </div>
                       <button
                         type="button"
-                        onClick={() => handleExportVaultPdf(vaultTab, false)}
+                        onClick={() => handleExportVaultPdf(vaultTab, activeSelectedCount > 0)}
                         disabled={isProcessing}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold border ${theme.border} ${theme.btnBg} flex items-center gap-1.5 disabled:opacity-50`}
-                        title="按日期顺序将当前仓库全部卡片合成为一个无损 PDF"
+                        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold shadow flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap ${theme.primaryBtnBg}`}
+                        title={
+                          activeSelectedCount > 0
+                            ? '按日期顺序与所选分辨率将勾选卡片合并导出为 PDF'
+                            : '按日期顺序与所选分辨率将当前仓库全部卡片合并导出为 PDF'
+                        }
                       >
                         {isProcessing ? <Loader2 size={13} className="animate-spin" /> : <FileText size={13} />}
-                        导出全部 PDF
+                        {activeSelectedCount > 0
+                          ? `合并导出 PDF (${activeSelectedCount})`
+                          : `导出全部 PDF (${activeVaultList.length})`}
                       </button>
-                      {activeSelectedCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => handleExportVaultPdf(vaultTab, true)}
-                          disabled={isProcessing}
-                          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold shadow flex items-center gap-1.5 disabled:opacity-50 ${theme.primaryBtnBg}`}
-                          title="按日期顺序将勾选的卡片合并导出为一个无损 PDF"
-                        >
-                          {isProcessing ? <Loader2 size={13} className="animate-spin" /> : <FileText size={13} />}
-                          合并导出 PDF ({activeSelectedCount})
-                        </button>
-                      )}
                     </div>
                   );
                 })()}
@@ -4006,7 +4495,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                 ) : (
                   <>
                     <p className="text-[11px] opacity-55 mb-3">
-                      点击卡片可勾选多张，再点击右上角「合并导出 PDF」按日期顺序合成无损 PDF。
+                      点击卡片可勾选多张，在右上角选择分辨率预设（300–600 DPI 或无损导出）后合并导出 PDF。
                     </p>
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
                       {sortVaultItemsChronologically(activeVaultList).map(item => {
@@ -4152,13 +4641,9 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
               disabled={isProcessing}
               className={`h-9 px-3 md:px-4 rounded-xl font-medium text-xs md:text-sm shadow-lg inline-flex items-center gap-1.5 leading-none disabled:opacity-50 transition-all active:scale-95 ${theme.primaryBtnBg}`}
             >
-              {isProcessing ? <Loader2 size={15} className="animate-spin" /> : exportFormat === 'application/pdf' ? <FileText size={15} /> : <Download size={15} />}
+              {isProcessing ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
               <span>
-                {isProcessing && exportProgress
-                  ? exportProgress
-                  : exportFormat === 'application/pdf'
-                    ? `PDF (${images.length})`
-                    : `ZIP (${images.length})`}
+                {isProcessing && exportProgress ? exportProgress : `ZIP (${images.length})`}
               </span>
             </button>
           )}
@@ -4756,7 +5241,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                               >
                                 {isUsedInCollage ? `格${idx + 1}` : `#${idx + 1}`}
                               </span>
-                              <img src={img.src} className="w-9 h-9 rounded-lg object-cover bg-black/20 shrink-0" alt={img.name} />
+                              <img src={img.thumbSrc} decoding="async" className="w-9 h-9 rounded-lg object-cover bg-black/20 shrink-0" alt={img.name} />
                               <div className="flex-1 min-w-0 ml-2">
                                 <p className="text-xs font-medium truncate">{img.name}</p>
                                 <p className="text-[10px] opacity-55 font-mono">
@@ -4804,6 +5289,37 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                     </>
                   )}
                 </CollapsibleSection>
+
+                {images.length > 0 && (
+                  <CollapsibleSection title="图片裁切" isDark={isDark} contentClassName="pt-3 space-y-2.5">
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCropModalBatchMode(false);
+                          setIsCropModalOpen(true);
+                        }}
+                        className={`h-8 px-2.5 rounded-[10px] text-[11px] font-medium inline-flex items-center justify-center gap-1.5 ${theme.btnBg}`}
+                      >
+                        <Crop size={12} /> 裁切当前图
+                      </button>
+                      <button
+                        type="button"
+                        disabled={images.length < 2}
+                        onClick={() => {
+                          setCropModalBatchMode(true);
+                          setIsCropModalOpen(true);
+                        }}
+                        className={`h-8 px-2.5 rounded-[10px] text-[11px] font-medium inline-flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:pointer-events-none ${theme.btnBg}`}
+                      >
+                        <LayoutGrid size={12} /> 统一比例 ({images.length})
+                      </button>
+                    </div>
+                    <p className="text-[10px] opacity-55 leading-relaxed">
+                      支持自由裁切、画布同比例裁切及多图统一比例批量裁切，原图无损保留可随时重新调整。
+                    </p>
+                  </CollapsibleSection>
+                )}
 
                 <CollapsibleSection title="多图拼图排版" isDark={isDark} contentClassName="pt-3 space-y-3.5">
                   <LiquidSegmented
@@ -5151,14 +5667,11 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                     options={[
                       { value: 'image/jpeg', label: 'JPG' },
                       { value: 'image/png', label: 'PNG' },
-                      { value: 'application/pdf', label: '无损 PDF' },
                     ]}
                   />
-                  {exportFormat === 'application/pdf' && (
-                    <p className="text-[10px] opacity-55 leading-relaxed">
-                      采用无损 PNG 嵌入 PDF，单张直接导出；多图可按日期顺序合并为多页 PDF，也可前往「仓库」勾选合并导出。
-                    </p>
-                  )}
+                  <p className="text-[10px] opacity-55 leading-relaxed">
+                    如需合并导出多页 PDF，请先存入「仓库」，再于仓库内选择 300–600 DPI 或无损预设导出。
+                  </p>
                 </CollapsibleSection>
               </>
             )}
@@ -5837,13 +6350,9 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                     disabled={isProcessing}
                     className={`h-8 px-3.5 rounded-[8px] font-medium text-xs inline-flex items-center gap-1.5 leading-none disabled:opacity-45 ${theme.primaryBtnBg}`}
                   >
-                    {isProcessing ? <Loader2 size={13} className="animate-spin" /> : exportFormat === 'application/pdf' ? <FileText size={13} /> : <Download size={13} />}
+                    {isProcessing ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
                     <span>
-                      {isProcessing && exportProgress
-                        ? exportProgress
-                        : exportFormat === 'application/pdf'
-                          ? `PDF (${images.length})`
-                          : `ZIP (${images.length})`}
+                      {isProcessing && exportProgress ? exportProgress : `ZIP (${images.length})`}
                     </span>
                   </button>
                 )}
@@ -5927,11 +6436,14 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
+                    const resetScale = activeImage
+                      ? computeAdaptiveFitScale(activeImage.width, activeImage.height, canvasSize.w, canvasSize.h, style.photoFit, 0.86)
+                      : 0.86;
                     if (calendarMode === 'daily') {
-                      updateCurrentTransform({ x: 0, y: 0, scale: 1, rotation: 0 });
+                      updateCurrentTransform({ x: 0, y: 0, scale: resetScale, rotation: 0 });
                       applyDailyPreset(style.dailyPreset);
                     } else {
-                      updateCurrentTransform({ x: 0, y: -15, scale: 0.78, rotation: 0 });
+                      updateCurrentTransform({ x: 0, y: 0, scale: resetScale, rotation: 0 });
                       setStyle(prev => ({ ...prev, calX: 50, calY: 80, headerScale: 1, bodyScale: 1 }));
                     }
                   }}
@@ -6009,7 +6521,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                     }`}
                     title={`${img.name}（可拖拽调换顺序）`}
                   >
-                    <img src={img.src} alt={img.name} draggable={false} className="w-full h-full object-cover pointer-events-none" />
+                    <img src={img.thumbSrc} alt={img.name} decoding="async" draggable={false} className="w-full h-full object-cover pointer-events-none" />
                     <span className="pointer-events-none absolute top-0.5 left-0.5 bg-black/65 text-white text-[8px] font-bold font-mono leading-none px-1 py-0.5 rounded-[4px]">
                       {idx + 1}
                     </span>
