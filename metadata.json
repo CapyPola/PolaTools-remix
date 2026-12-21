@@ -1,0 +1,6 @@
+{
+  "name": "PolaTools",
+  "description": "PolaTools - 由 CapyPola 打造的玻璃拟态个人小工具与日历编辑集合。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

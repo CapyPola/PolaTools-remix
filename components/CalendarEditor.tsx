@@ -1,0 +1,6037 @@
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { AnimatePresence, motion, Reorder } from 'framer-motion';
+
+const MotionReorderGroup = Reorder.Group as unknown as React.ComponentType<any>;
+const MotionReorderItem = Reorder.Item as unknown as React.ComponentType<any>;
+import {
+  ArrowLeft,
+  Upload,
+  Download,
+  Trash2,
+  Image as ImageIcon,
+  Palette,
+  Crop,
+  Sliders,
+  Type,
+  Sparkles,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  ChevronDown,
+  RefreshCw,
+  Maximize,
+  X,
+  Loader2,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
+  Move,
+  RotateCw,
+  Wand2,
+  Check,
+  Archive,
+  Save,
+  Lock,
+  GripVertical,
+  LayoutGrid,
+  Plus,
+  FileText
+} from 'lucide-react';
+import {
+  VaultItem,
+  VaultKind,
+  formatDateKey,
+  saveVaultItem,
+  getAllVaultItems,
+  deleteVaultItem,
+  clearVaultByKind
+} from '../utils/calendarVault';
+import {
+  glassPanelStyle,
+  glassPreviewStyle,
+  glassHeaderStyle,
+  glassDropdownStyle,
+  glassModalStyle,
+  flatInputClass,
+  flatSurfaceClass,
+  flatSliderClass,
+  flatPrimaryBtnClass,
+  flatSecondaryBtnClass,
+  flatDividerClass,
+  UNIFIED_SETTINGS_WIDTH,
+} from '../utils/glassTheme';
+import { LiquidSegmented, LiquidChipGrid } from './LiquidSegmented';
+import { GlassSelect } from './GlassSelect';
+import { GlassColorPicker } from './GlassColorPicker';
+import { CollapsibleSection } from './CollapsibleSection';
+import { useCachedState } from '../utils/toolCache';
+import {
+  applyAsciiCardEffect,
+  ASCII_CARD_PRESETS,
+  ASCII_DISTRIBUTION_OPTIONS,
+  DEFAULT_ASCII_CARD_SETTINGS,
+  randomizeAsciiCardSettings,
+  type AsciiCardSettings,
+  type AsciiDistribution,
+} from '../utils/asciiCardEffect';
+import {
+  downloadLosslessPdf,
+  type LosslessPdfPage,
+} from '../utils/losslessPdf';
+
+declare global {
+  interface Window {
+    JSZip: any;
+  }
+}
+
+interface CalendarEditorProps {
+  onBack: () => void;
+  isDark: boolean;
+  embedded?: boolean;
+}
+
+type LayoutStyle = 'classic' | 'editorial' | 'strip' | 'split' | 'boxed' | 'minimal';
+type DailyPreset = 'polaroid_left' | 'center_inline';
+type LangStyle = 'zh' | 'en' | 'en_short' | 'num_en';
+type CardTexture = 'none' | 'paper' | 'dots' | 'grid' | 'kraft';
+type TapeStyle = 'none' | 'top' | 'corners' | 'diagonal' | 'sides';
+type EdgeStyle = 'normal' | 'circle' | 'torn' | 'torn_bottom' | 'stamp' | 'film';
+type StampStyle = 'none' | 'postmark' | 'viewfinder' | 'paperclip' | 'star';
+type LightLeakStyle = 'none' | 'warm' | 'crimson' | 'lavender';
+type PhotoFilter = 'none' | 'vintage' | 'bw' | 'film' | 'warm' | 'cool' | 'fade' | 'soft';
+type DragTarget = 'auto' | 'photo' | 'calendar';
+type SidebarTab = 'media' | 'size' | 'base' | 'art';
+type HolidayMarkStyle = 'handdrawn' | 'circle' | 'dashed' | 'fill' | 'highlight';
+type CardSide = 'front' | 'back';
+type PhotoLayoutMode = 'single' | 'collage';
+type CollageLayout = '2h' | '2v' | '3t' | '3l' | '4g' | '6g';
+
+interface SizePreset {
+  id: string;
+  label: string;
+  ratioLabel: string;
+  w: number;
+  h: number;
+}
+
+interface PhotoTransform {
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+}
+
+interface CalendarImageItem {
+  id: string;
+  name: string;
+  src: string;
+  img: HTMLImageElement;
+  width: number;
+  height: number;
+  year: number;
+  month: number; // 1..12
+  day: number; // 1..31
+  transform: PhotoTransform;
+}
+
+interface CalendarStyleState {
+  // Card base
+  bgColor: string;
+  cardTexture: CardTexture;
+  textureOpacity: number;
+
+  // Photo appearance
+  photoFit: 'contain' | 'cover';
+  photoRadius: number;
+  photoBorder: number;
+  photoBorderColor: string;
+  polaroidBottom: boolean;
+  photoShadow: number;
+  photoShadowBlur: number;
+  photoOpacity: number;
+  photoFilter: PhotoFilter;
+  photoOverlayOpacity: number;
+  photoOverlayColor: string;
+
+  // Shared typography & positioning
+  lang: LangStyle;
+  fontFamily: string;
+  calX: number; // % of canvas width (0..100)
+  calY: number; // % of canvas height (0..100)
+  align: 'left' | 'center' | 'right';
+  textColor: string;
+  weekendColor: string;
+  accentColor: string;
+  calBgColor: string;
+  calBgOpacity: number;
+  calBgRadius: number;
+  showYear: boolean;
+  subtitle: string;
+
+  // Independent Title / Header typography
+  headerScale: number; // 0.5..2.0
+  headerLetterSpacing: number; // -2..16 (in u units)
+  headerLineHeight: number; // 0.8..2.2
+
+  // Independent Body / Dates typography
+  bodyScale: number; // 0.5..2.0
+  bodyLetterSpacing: number; // -2..16 (in u units)
+  bodyLineHeight: number; // 0.9..2.4
+
+  // Monthly-only settings
+  layout: LayoutStyle;
+  weekStartsMonday: boolean;
+  showWeekdays: boolean;
+  highlightWeekend: boolean;
+  showDivider: boolean;
+
+  // Daily-only settings
+  dailyPreset: DailyPreset;
+
+  // Art & collage effects
+  edgeStyle: EdgeStyle;
+  tapeStyle: TapeStyle;
+  tapeColor: string;
+  stampStyle: StampStyle;
+  stampColor: string;
+  lightLeak: LightLeakStyle;
+  grain: number;
+  vignette: number;
+
+  // Multi-photo collage on single card
+  photoLayoutMode?: PhotoLayoutMode;
+  collageLayout?: CollageLayout;
+  collageGap?: number;
+
+  // Text appearance options (managed in Base -> Color & Display Options)
+  textOpacity?: number;
+  textSaturation?: number;
+  textGlassBlur?: number;
+
+  // Card-level ASCII art effect (referenced from ascii.capypola.cn)
+  asciiCard?: AsciiCardSettings;
+
+  // Holiday & custom special date markers
+  markHolidays: boolean;
+  holidayMarkStyle: HolidayMarkStyle;
+  markColor: string;
+  customMarkedDates: string[];
+  excludedHolidayDates: string[];
+  showCalendar?: boolean;
+}
+
+// Fixed Daily Calendar size: 88 x 107 mm (exact ratio at 24px/mm ≈ 610 DPI)
+const DAILY_FIXED_SIZE = { w: 2112, h: 2568, mmLabel: '88 × 107 mm' };
+
+const SIZE_PRESETS: SizePreset[] = [
+  { id: '9:16', label: '手机壁纸', ratioLabel: '9:16', w: 2160, h: 3840 },
+  { id: '3:4', label: '竖版海报', ratioLabel: '3:4', w: 2400, h: 3200 },
+  { id: '4:5', label: '社媒卡片', ratioLabel: '4:5', w: 2400, h: 3000 },
+  { id: '1:1', label: '方形卡片', ratioLabel: '1:1', w: 3000, h: 3000 },
+  { id: '5:7', label: '桌历相纸', ratioLabel: '5:7', w: 2500, h: 3500 },
+  { id: '2:3', label: '经典照片', ratioLabel: '2:3', w: 2400, h: 3600 },
+  { id: 'A4', label: 'A4 打印', ratioLabel: 'A4', w: 2480, h: 3508 },
+  { id: '14x19', label: '挂历比例', ratioLabel: '14:19', w: 2240, h: 3040 },
+  { id: '88x107', label: '日历尺寸', ratioLabel: '88×107mm', w: DAILY_FIXED_SIZE.w, h: DAILY_FIXED_SIZE.h },
+];
+
+const CARD_BG_SWATCHES = [
+  { color: '#F7F3EC', name: '暖米纸' },
+  { color: '#FFFFFF', name: '纯净白' },
+  { color: '#FAF0EF', name: '淡樱粉' },
+  { color: '#EDF1EA', name: '灰鼠尾' },
+  { color: '#E8EDF2', name: '雾霾蓝' },
+  { color: '#E7DAC7', name: '牛皮纸' },
+  { color: '#1C1C1E', name: '炭灰黑' },
+  { color: '#0F172A', name: '午夜蓝' },
+];
+
+const TAPE_SWATCHES = ['#EAE0C8', '#F2D2D8', '#D1DEC9', '#CAD9E6', '#2C2C2E', '#E3C396'];
+
+const FONTS = [
+  { name: 'Courier Prime - 经典打字机', value: '"Courier Prime", "Courier New", Courier, monospace' },
+  { name: 'Special Elite - 复古打字机', value: '"Special Elite", "Courier Prime", "Courier New", monospace' },
+  { name: 'IBM Plex Mono - 现代等宽', value: '"IBM Plex Mono", "SFMono-Regular", Consolas, monospace' },
+  { name: 'System UI - 默认无衬线', value: 'system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif' },
+  { name: 'Georgia - 经典衬线', value: 'Georgia, "Times New Roman", "Songti SC", serif' },
+  { name: 'Caveat - 随性手写', value: '"Caveat", cursive' },
+  { name: 'Pacifico - 复古圆体', value: '"Pacifico", cursive' },
+  { name: 'Long Cang - 灵动草书', value: '"Long Cang", cursive' },
+  { name: 'Ma Shan Zheng - 苍劲书法', value: '"Ma Shan Zheng", cursive' },
+  { name: 'Shadows Into Light - 纤细手写', value: '"Shadows Into Light", cursive' },
+  { name: 'Monsieur La Doulaise - 华丽花体', value: '"Monsieur La Doulaise", cursive' },
+  { name: 'UnifrakturMaguntia - 古典哥特', value: '"UnifrakturMaguntia", cursive' },
+  { name: 'PingFang SC - 苹方简体', value: '"PingFang SC", "Hiragino Sans GB", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif' },
+];
+
+const COLLAGE_LAYOUTS: { value: CollageLayout; label: string; slots: number }[] = [
+  { value: '2h', label: '左右双图', slots: 2 },
+  { value: '2v', label: '上下双图', slots: 2 },
+  { value: '3t', label: '上1下2', slots: 3 },
+  { value: '3l', label: '左1右2', slots: 3 },
+  { value: '4g', label: '四宫格', slots: 4 },
+  { value: '6g', label: '六宫格', slots: 6 },
+];
+
+const PHOTO_FILTERS: { id: PhotoFilter; name: string; css: string }[] = [
+  { id: 'none', name: '原图', css: 'none' },
+  { id: 'vintage', name: '复古', css: 'sepia(0.32) contrast(1.06) brightness(0.96)' },
+  { id: 'film', name: '胶片', css: 'contrast(1.16) saturate(1.08) brightness(0.95)' },
+  { id: 'warm', name: '暖阳', css: 'sepia(0.22) saturate(1.2) brightness(1.02)' },
+  { id: 'cool', name: '清冷', css: 'saturate(0.86) brightness(1.03) hue-rotate(-14deg)' },
+  { id: 'fade', name: '褪色', css: 'contrast(0.88) brightness(1.08) saturate(0.82)' },
+  { id: 'soft', name: '柔光', css: 'brightness(1.06) contrast(0.94) saturate(0.92)' },
+  { id: 'bw', name: '黑白', css: 'grayscale(1) contrast(1.15)' },
+];
+
+const LAYOUT_OPTIONS: { value: LayoutStyle; label: string; desc: string }[] = [
+  { value: 'editorial', label: '杂志刊头', desc: '大号月数 + 极简分割' },
+  { value: 'classic', label: '经典网格', desc: '标准 7 列月历' },
+  { value: 'strip', label: '极简横排', desc: '单行日期条状排布' },
+  { value: 'split', label: '左右分栏', desc: '左侧大标题 + 右侧网格' },
+  { value: 'boxed', label: '格纹卡片', desc: '细线方格日历框' },
+  { value: 'minimal', label: '诗意留白', desc: '宽松字距轻盈排版' },
+];
+
+const LANG_OPTIONS: { value: LangStyle; label: string; desc?: string }[] = [
+  { value: 'en', label: '英文全称', desc: 'DECEMBER / SUNDAY' },
+  { value: 'en_short', label: '英文简写', desc: 'DEC / SUN' },
+  { value: 'num_en', label: '数字与英文', desc: '12 · DECEMBER' },
+  { value: 'zh', label: '中文', desc: '12月 / 周日' },
+];
+
+const DAILY_PRESET_OPTIONS: { value: DailyPreset; label: string; desc: string }[] = [
+  { value: 'polaroid_left', label: '底左双行', desc: '20  SUNDAY / /12/2026' },
+  { value: 'center_inline', label: '居中横排', desc: 'SATURDAY   7   MARCH' },
+];
+
+const MONTHS_EN = [
+  'JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE',
+  'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER',
+];
+const MONTHS_EN_SHORT = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+const WEEKDAYS_ZH = ['日', '一', '二', '三', '四', '五', '六'];
+const WEEKDAYS_ZH_FULL = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+const WEEKDAYS_EN_FULL = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
+const WEEKDAYS_EN = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+const WEEKDAYS_EN_SHORT = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+
+const DEFAULT_STYLE: CalendarStyleState = {
+  bgColor: '#F7F3EC',
+  cardTexture: 'paper',
+  textureOpacity: 0.4,
+
+  photoFit: 'cover',
+  photoRadius: 8,
+  photoBorder: 0,
+  photoBorderColor: '#FFFFFF',
+  polaroidBottom: false,
+  photoShadow: 0.16,
+  photoShadowBlur: 32,
+  photoOpacity: 1,
+  photoFilter: 'none',
+  photoOverlayOpacity: 0,
+  photoOverlayColor: '#000000',
+
+  lang: 'en',
+  fontFamily: FONTS[4].value,
+  calX: 50,
+  calY: 80,
+  align: 'center',
+  textColor: '#262320',
+  weekendColor: '#B55D4C',
+  accentColor: '#B55D4C',
+  calBgColor: '#FFFFFF',
+  calBgOpacity: 0,
+  calBgRadius: 16,
+  showYear: true,
+  subtitle: '',
+
+  headerScale: 1,
+  headerLetterSpacing: 0,
+  headerLineHeight: 1.25,
+
+  bodyScale: 1,
+  bodyLetterSpacing: 0,
+  bodyLineHeight: 1.45,
+
+  layout: 'editorial',
+  weekStartsMonday: true,
+  showWeekdays: true,
+  highlightWeekend: true,
+  showDivider: true,
+  markHolidays: false,
+  holidayMarkStyle: 'handdrawn',
+  markColor: '#B55D4C',
+  customMarkedDates: [],
+  excludedHolidayDates: [],
+
+  dailyPreset: 'polaroid_left',
+
+  photoLayoutMode: 'single',
+  collageLayout: '2h',
+  collageGap: 10,
+
+  textOpacity: 1,
+  textSaturation: 1,
+  textGlassBlur: 0,
+  asciiCard: { ...DEFAULT_ASCII_CARD_SETTINGS },
+
+  edgeStyle: 'normal',
+  tapeStyle: 'top',
+  tapeColor: '#EAE0C8',
+  stampStyle: 'none',
+  stampColor: '#8B4A3E',
+  lightLeak: 'none',
+  grain: 0.12,
+  vignette: 0,
+  showCalendar: true,
+};
+
+const DEFAULT_BACK_STYLE: CalendarStyleState = {
+  ...DEFAULT_STYLE,
+  showCalendar: false,
+};
+
+interface ArtPreset {
+  id: string;
+  name: string;
+  desc: string;
+  style: Partial<CalendarStyleState>;
+  photoTransform?: Partial<PhotoTransform>;
+}
+
+const ART_PRESETS: ArtPreset[] = [
+  {
+    id: 'gallery',
+    name: '极简画廊',
+    desc: '留白衬纸 + 刊头衬线',
+    style: {
+      bgColor: '#F7F3EC',
+      cardTexture: 'paper',
+      textureOpacity: 0.4,
+      photoFit: 'cover',
+      photoRadius: 4,
+      photoBorder: 18,
+      photoBorderColor: '#FFFFFF',
+      polaroidBottom: false,
+      photoShadow: 0.16,
+      photoShadowBlur: 32,
+      photoFilter: 'none',
+      photoOverlayOpacity: 0,
+      layout: 'editorial',
+      lang: 'en',
+      fontFamily: FONTS[4].value,
+      textColor: '#262320',
+      weekendColor: '#B55D4C',
+      accentColor: '#B55D4C',
+      calBgOpacity: 0,
+      calX: 50,
+      calY: 80,
+      headerScale: 1,
+      bodyScale: 1,
+      align: 'center',
+      edgeStyle: 'normal',
+      tapeStyle: 'none',
+      stampStyle: 'none',
+      lightLeak: 'none',
+      grain: 0.08,
+      vignette: 0,
+    },
+    photoTransform: { x: 0, y: -15, scale: 0.78, rotation: 0 },
+  },
+  {
+    id: 'journal',
+    name: '复古手账',
+    desc: '撕纸毛边 + 胶带 + 颗粒',
+    style: {
+      bgColor: '#F1E9DA',
+      cardTexture: 'dots',
+      textureOpacity: 0.55,
+      photoFit: 'cover',
+      photoRadius: 0,
+      photoBorder: 14,
+      photoBorderColor: '#FCFBF7',
+      polaroidBottom: false,
+      photoShadow: 0.22,
+      photoShadowBlur: 24,
+      photoFilter: 'vintage',
+      photoOverlayOpacity: 0,
+      layout: 'classic',
+      lang: 'en_short',
+      fontFamily: FONTS[5].value,
+      textColor: '#3A322A',
+      weekendColor: '#B9644C',
+      accentColor: '#A67C52',
+      calBgOpacity: 0,
+      calX: 50,
+      calY: 81,
+      headerScale: 1.05,
+      bodyScale: 1.06,
+      align: 'center',
+      edgeStyle: 'torn',
+      tapeStyle: 'diagonal',
+      tapeColor: '#E8D8BC',
+      stampStyle: 'postmark',
+      stampColor: '#7A5440',
+      lightLeak: 'warm',
+      grain: 0.26,
+      vignette: 0.08,
+    },
+    photoTransform: { x: 0, y: -14, scale: 0.74, rotation: -3 },
+  },
+  {
+    id: 'film35',
+    name: '35mm 胶片',
+    desc: '暗底齿孔 + 打字机等宽',
+    style: {
+      bgColor: '#19191B',
+      cardTexture: 'none',
+      textureOpacity: 0,
+      photoFit: 'cover',
+      photoRadius: 0,
+      photoBorder: 0,
+      polaroidBottom: false,
+      photoShadow: 0.4,
+      photoShadowBlur: 40,
+      photoFilter: 'film',
+      photoOverlayOpacity: 0,
+      layout: 'split',
+      lang: 'num_en',
+      fontFamily: FONTS[0].value,
+      textColor: '#ECEAE4',
+      weekendColor: '#E07A5F',
+      accentColor: '#E07A5F',
+      calBgOpacity: 0,
+      calX: 50,
+      calY: 82,
+      headerScale: 0.96,
+      bodyScale: 0.96,
+      align: 'left',
+      edgeStyle: 'film',
+      tapeStyle: 'none',
+      stampStyle: 'viewfinder',
+      stampColor: '#EAE6DF',
+      lightLeak: 'warm',
+      grain: 0.34,
+      vignette: 0.2,
+    },
+    photoTransform: { x: 0, y: -13, scale: 0.82, rotation: 0 },
+  },
+  {
+    id: 'stamp',
+    name: '邮票明信片',
+    desc: '锯齿邮票边 + 邮戳印章',
+    style: {
+      bgColor: '#FAF5EC',
+      cardTexture: 'paper',
+      textureOpacity: 0.65,
+      photoFit: 'cover',
+      photoRadius: 0,
+      photoBorder: 18,
+      photoBorderColor: '#FFFFFF',
+      polaroidBottom: false,
+      photoShadow: 0.16,
+      photoShadowBlur: 20,
+      photoFilter: 'fade',
+      photoOverlayOpacity: 0,
+      layout: 'boxed',
+      lang: 'en',
+      fontFamily: FONTS[1].value,
+      textColor: '#2B3542',
+      weekendColor: '#A8423F',
+      accentColor: '#3A5A78',
+      calBgOpacity: 0,
+      calX: 50,
+      calY: 81,
+      headerScale: 0.98,
+      bodyScale: 0.96,
+      align: 'center',
+      edgeStyle: 'stamp',
+      tapeStyle: 'none',
+      stampStyle: 'postmark',
+      stampColor: '#9E3E3B',
+      lightLeak: 'none',
+      grain: 0.18,
+      vignette: 0.05,
+    },
+    photoTransform: { x: 0, y: -15, scale: 0.72, rotation: 2 },
+  },
+  {
+    id: 'circle_desk',
+    name: '圆窗台历',
+    desc: '圆形镂空 + 极简白底',
+    style: {
+      bgColor: '#FBFBF9',
+      cardTexture: 'paper',
+      textureOpacity: 0.22,
+      photoFit: 'cover',
+      photoRadius: 0,
+      photoBorder: 0,
+      polaroidBottom: false,
+      photoShadow: 0,
+      photoShadowBlur: 0,
+      photoFilter: 'none',
+      photoOverlayOpacity: 0,
+      fontFamily: FONTS[3].value,
+      textColor: '#1E1E1E',
+      weekendColor: '#B55D4C',
+      accentColor: '#1E1E1E',
+      calBgOpacity: 0,
+      calX: 50,
+      calY: 88,
+      headerScale: 1,
+      bodyScale: 1,
+      headerLetterSpacing: 2,
+      bodyLetterSpacing: 0,
+      dailyPreset: 'center_inline',
+      edgeStyle: 'circle',
+      tapeStyle: 'none',
+      stampStyle: 'none',
+      lightLeak: 'none',
+      grain: 0.06,
+      vignette: 0,
+    },
+    photoTransform: { x: 0, y: -8, scale: 0.82, rotation: 0 },
+  },
+  {
+    id: 'wallpaper',
+    name: '极简壁纸',
+    desc: '全屏照片 + 底部横排日期',
+    style: {
+      bgColor: '#121214',
+      cardTexture: 'none',
+      textureOpacity: 0,
+      photoFit: 'cover',
+      photoRadius: 0,
+      photoBorder: 0,
+      polaroidBottom: false,
+      photoShadow: 0,
+      photoShadowBlur: 0,
+      photoFilter: 'none',
+      photoOverlayOpacity: 0.25,
+      photoOverlayColor: '#000000',
+      layout: 'strip',
+      lang: 'en',
+      fontFamily: FONTS[3].value,
+      textColor: '#FFFFFF',
+      weekendColor: '#F5C1CC',
+      accentColor: '#FFFFFF',
+      calBgOpacity: 0,
+      calX: 50,
+      calY: 88,
+      headerScale: 1,
+      bodyScale: 1,
+      align: 'center',
+      edgeStyle: 'normal',
+      tapeStyle: 'none',
+      stampStyle: 'none',
+      lightLeak: 'none',
+      grain: 0.06,
+      vignette: 0.22,
+      asciiCard: { ...DEFAULT_ASCII_CARD_SETTINGS, enabled: false },
+    },
+    photoTransform: { x: 0, y: 0, scale: 1.0, rotation: 0 },
+  },
+  {
+    id: 'ascii_color',
+    name: 'ASCII 随图字符',
+    desc: '卡片随图取色 ASCII 覆盖',
+    style: {
+      bgColor: '#121316',
+      cardTexture: 'none',
+      textureOpacity: 0,
+      photoFit: 'cover',
+      photoRadius: 8,
+      photoBorder: 0,
+      polaroidBottom: false,
+      photoShadow: 0.24,
+      photoShadowBlur: 28,
+      photoFilter: 'none',
+      photoOverlayOpacity: 0,
+      layout: 'editorial',
+      lang: 'num_en',
+      fontFamily: FONTS[0].value,
+      textColor: '#F4F4F5',
+      weekendColor: '#38BDF8',
+      accentColor: '#38BDF8',
+      calBgOpacity: 0.48,
+      calBgColor: '#0E1015',
+      calBgRadius: 12,
+      calX: 50,
+      calY: 84,
+      headerScale: 1,
+      bodyScale: 1,
+      align: 'center',
+      edgeStyle: 'normal',
+      tapeStyle: 'none',
+      stampStyle: 'viewfinder',
+      stampColor: '#38BDF8',
+      lightLeak: 'none',
+      grain: 0.08,
+      vignette: 0.14,
+      textOpacity: 1,
+      textSaturation: 1.15,
+      textGlassBlur: 8,
+      asciiCard: {
+        ...DEFAULT_ASCII_CARD_SETTINGS,
+        enabled: true,
+        activePreset: '经典',
+        charSet: ' .:-=+*#%@',
+        density: 7.5,
+        fontSize: 8.5,
+        distribution: 'all',
+        contrast: 1.6,
+        minBrightness: 0.15,
+        maxBrightness: 0.95,
+        useImageColor: true,
+        colorSaturation: 1.25,
+        colorOpacity: 1,
+        glow: 6,
+        showSource: true,
+        bgOpacity: 0.72,
+      },
+    },
+    photoTransform: { x: 0, y: -12, scale: 0.82, rotation: 0 },
+  },
+  {
+    id: 'ascii_terminal',
+    name: 'ASCII 荧光终端',
+    desc: '经典荧光字符 + 扫描线',
+    style: {
+      bgColor: '#0B0D10',
+      cardTexture: 'grid',
+      textureOpacity: 0.18,
+      photoFit: 'cover',
+      photoRadius: 4,
+      photoBorder: 0,
+      polaroidBottom: false,
+      photoShadow: 0.28,
+      photoShadowBlur: 32,
+      photoFilter: 'none',
+      photoOverlayOpacity: 0,
+      layout: 'strip',
+      lang: 'en',
+      fontFamily: FONTS[2].value,
+      textColor: '#E2E8F0',
+      weekendColor: '#39FF88',
+      accentColor: '#39FF88',
+      calBgOpacity: 0,
+      calX: 50,
+      calY: 87,
+      headerScale: 1.05,
+      bodyScale: 1,
+      align: 'center',
+      edgeStyle: 'normal',
+      tapeStyle: 'none',
+      stampStyle: 'none',
+      lightLeak: 'none',
+      grain: 0.12,
+      vignette: 0.2,
+      textOpacity: 1,
+      textSaturation: 1.1,
+      textGlassBlur: 0,
+      asciiCard: {
+        ...DEFAULT_ASCII_CARD_SETTINGS,
+        enabled: true,
+        activePreset: '经典',
+        charSet: ' .:-=+*#%@',
+        density: 7,
+        fontSize: 8.5,
+        distribution: 'highlights',
+        contrast: 2.2,
+        minBrightness: 0.45,
+        maxBrightness: 0.95,
+        useImageColor: false,
+        color: '#39FF88',
+        glow: 18,
+        showSource: true,
+        bgOpacity: 0.35,
+        scanlines: 0.25,
+      },
+    },
+    photoTransform: { x: 0, y: -10, scale: 0.84, rotation: 0 },
+  },
+];
+
+// --- CUSTOM GLASS DROPDOWN COMPONENT ---
+// Shared GlassSelect imported from ./GlassSelect
+
+// --- CANVAS TEXT HELPERS (Consistent letter-spacing across browsers) ---
+const measureTrackedText = (ctx: CanvasRenderingContext2D, text: string, spacing: number) => {
+  if (!text) return 0;
+  if (Math.abs(spacing) < 0.05) return ctx.measureText(text).width;
+  let total = 0;
+  for (let i = 0; i < text.length; i++) {
+    total += ctx.measureText(text[i]).width;
+    if (i < text.length - 1) total += spacing;
+  }
+  return total;
+};
+
+const parseColorRgba = (color: string): { r: number; g: number; b: number; a: number } | null => {
+  const s = color.trim();
+  if (s.startsWith('#')) {
+    const clean = s.slice(1);
+    const full = clean.length === 3
+      ? clean.split('').map(c => c + c).join('')
+      : clean.length >= 6
+        ? clean.slice(0, 6)
+        : clean.padEnd(6, '0');
+    const n = parseInt(full, 16);
+    if (Number.isNaN(n)) return null;
+    return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255, a: 1 };
+  }
+  const m = s.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+  if (m) {
+    return {
+      r: Number(m[1]),
+      g: Number(m[2]),
+      b: Number(m[3]),
+      a: m[4] !== undefined ? Number(m[4]) : 1,
+    };
+  }
+  return null;
+};
+
+const applySaturationRgb = (r: number, g: number, b: number, sat: number) => {
+  if (Math.abs(sat - 1) < 0.01) return { r, g, b };
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  return {
+    r: Math.max(0, Math.min(255, Math.round(lum + (r - lum) * sat))),
+    g: Math.max(0, Math.min(255, Math.round(lum + (g - lum) * sat))),
+    b: Math.max(0, Math.min(255, Math.round(lum + (b - lum) * sat))),
+  };
+};
+
+const adjustCssColorSaturation = (color: string, sat: number): string => {
+  if (Math.abs(sat - 1) < 0.01) return color;
+  const parsed = parseColorRgba(color);
+  if (!parsed) return color;
+  const adj = applySaturationRgb(parsed.r, parsed.g, parsed.b, sat);
+  return parsed.a < 1
+    ? `rgba(${adj.r}, ${adj.g}, ${adj.b}, ${parsed.a})`
+    : `rgb(${adj.r}, ${adj.g}, ${adj.b})`;
+};
+
+let activeTextEffectState: {
+  u: number;
+  accentColor: string;
+  textOpacity: number;
+  textSaturation: number;
+  textGlassBlur: number;
+  blurredCanvas: HTMLCanvasElement | null;
+} | null = null;
+
+let reusableTextGlassCanvas: HTMLCanvasElement | null = null;
+let reusableBlurCanvas: HTMLCanvasElement | null = null;
+
+const getScratchCanvas = (existing: HTMLCanvasElement | null, w: number, h: number) => {
+  const c = existing || document.createElement('canvas');
+  if (c.width !== w) c.width = w;
+  if (c.height !== h) c.height = h;
+  return c;
+};
+
+const createFrostedBlurCanvas = (srcCanvas: HTMLCanvasElement, blurPx: number): HTMLCanvasElement => {
+  const w = srcCanvas.width;
+  const h = srcCanvas.height;
+  reusableBlurCanvas = getScratchCanvas(reusableBlurCanvas, w, h);
+  const oCtx = reusableBlurCanvas.getContext('2d');
+  if (!oCtx) return srcCanvas;
+
+  oCtx.clearRect(0, 0, w, h);
+  const clampedBlur = Math.max(0.5, blurPx);
+
+  // Prefer native Gaussian blur filter (sharp, silky, scales linearly with slider)
+  const filterCtx = oCtx as CanvasRenderingContext2D & { filter?: string };
+  if (typeof filterCtx.filter === 'string') {
+    oCtx.save();
+    filterCtx.filter = `blur(${clampedBlur.toFixed(1)}px) saturate(1.25)`;
+    const pad = Math.ceil(clampedBlur * 1.6);
+    // Draw slightly overscaled copy first to prevent dark/transparent edge halos from blur sampling outside bounds
+    oCtx.drawImage(srcCanvas, -pad, -pad, w + pad * 2, h + pad * 2);
+    oCtx.restore();
+    return reusableBlurCanvas;
+  }
+
+  // Fallback progressive pyramid downscale + 9-tap blur for older engines without ctx.filter
+  const scale = Math.max(0.06, Math.min(0.6, 1 / (1 + clampedBlur * 0.22)));
+  const sw = Math.max(8, Math.round(w * scale));
+  const sh = Math.max(8, Math.round(h * scale));
+  const small = document.createElement('canvas');
+  small.width = sw;
+  small.height = sh;
+  const sCtx = small.getContext('2d');
+  if (!sCtx) return srcCanvas;
+
+  sCtx.imageSmoothingEnabled = true;
+  sCtx.imageSmoothingQuality = 'high';
+  sCtx.drawImage(srcCanvas, 0, 0, sw, sh);
+
+  oCtx.imageSmoothingEnabled = true;
+  oCtx.imageSmoothingQuality = 'high';
+  const rad = Math.max(1, clampedBlur * 0.45);
+  const taps: Array<[number, number, number]> = [
+    [0, 0, 0.28],
+    [-rad, 0, 0.1],
+    [rad, 0, 0.1],
+    [0, -rad, 0.1],
+    [0, rad, 0.1],
+    [-rad * 0.7, -rad * 0.7, 0.08],
+    [rad * 0.7, -rad * 0.7, 0.08],
+    [-rad * 0.7, rad * 0.7, 0.08],
+    [rad * 0.7, rad * 0.7, 0.08],
+  ];
+  taps.forEach(([ox, oy, alpha]) => {
+    oCtx.globalAlpha = alpha;
+    oCtx.drawImage(small, ox, oy, w, h);
+  });
+  oCtx.globalAlpha = 1;
+  return reusableBlurCanvas;
+};
+
+const drawCalendarBackdrop = (
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+  bgColor: string,
+  bgOpacity: number,
+  blurredCanvas: HTMLCanvasElement | null,
+  textGlassBlur: number,
+  u: number
+) => {
+  if (bgOpacity <= 0) return;
+  ctx.save();
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x, y, w, h, radius);
+  else ctx.rect(x, y, w, h);
+  ctx.closePath();
+
+  if (textGlassBlur > 0 && blurredCanvas) {
+    ctx.save();
+    ctx.clip();
+    ctx.drawImage(blurredCanvas, 0, 0, blurredCanvas.width, blurredCanvas.height);
+    // Frosted tint layer on top of blurred backdrop
+    ctx.fillStyle = hexToRgba(bgColor, Math.min(0.88, bgOpacity));
+    ctx.fillRect(x, y, w, h);
+    // Subtle top specular sheen
+    const sheen = ctx.createLinearGradient(x, y, x, y + h);
+    sheen.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
+    sheen.addColorStop(0.5, 'rgba(255, 255, 255, 0.04)');
+    sheen.addColorStop(1, 'rgba(255, 255, 255, 0.10)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(x, y, w, h);
+    ctx.restore();
+    // Crisp frosted glass border highlight
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.lineWidth = Math.max(1, 1.2 * u);
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = hexToRgba(bgColor, bgOpacity);
+    ctx.fill();
+  }
+  ctx.restore();
+};
+
+const drawTrackedTextRaw = (
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  spacing: number,
+  align: CanvasTextAlign = 'left',
+  stroke = false
+) => {
+  if (!text) return 0;
+  const totalW = measureTrackedText(ctx, text, spacing);
+  if (Math.abs(spacing) < 0.05) {
+    const prevAlign = ctx.textAlign;
+    ctx.textAlign = align;
+    if (stroke) ctx.strokeText(text, x, y);
+    else ctx.fillText(text, x, y);
+    ctx.textAlign = prevAlign;
+    return totalW;
+  }
+
+  let startX = x;
+  if (align === 'center') startX = x - totalW / 2;
+  else if (align === 'right' || align === 'end') startX = x - totalW;
+
+  const prevAlign = ctx.textAlign;
+  ctx.textAlign = 'left';
+  let cursor = startX;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (stroke) ctx.strokeText(ch, cursor, y);
+    else ctx.fillText(ch, cursor, y);
+    cursor += ctx.measureText(ch).width + spacing;
+  }
+  ctx.textAlign = prevAlign;
+  return totalW;
+};
+
+const drawTrackedText = (
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  spacing: number,
+  align: CanvasTextAlign = 'left',
+  stroke = false
+) => {
+  if (!text) return 0;
+  const eff = activeTextEffectState;
+  if (!eff || stroke) {
+    return drawTrackedTextRaw(ctx, text, x, y, spacing, align, stroke);
+  }
+
+  ctx.save();
+  ctx.globalAlpha = ctx.globalAlpha * eff.textOpacity;
+
+  const currentFill = typeof ctx.fillStyle === 'string'
+    ? adjustCssColorSaturation(ctx.fillStyle, eff.textSaturation)
+    : eff.accentColor;
+  if (typeof ctx.fillStyle === 'string') {
+    ctx.fillStyle = currentFill;
+  }
+
+  // Real Frosted Glass effect on calendar text glyphs (visibly scales from 1px -> 36px on both photos & solid cards)
+  if (eff.textGlassBlur > 0 && eff.blurredCanvas) {
+    const fontStr = ctx.font;
+    const sizeMatch = fontStr.match(/(\d+(?:\.\d+)?)px/);
+    const fontPx = sizeMatch ? parseFloat(sizeMatch[1]) : 24;
+    const box = measureTrackedInkBox(ctx, text, spacing);
+    const advW = Math.max(4, box.advanceW);
+    const strength = Math.max(0.05, Math.min(1, eff.textGlassBlur / 36));
+
+    let startX = x;
+    if (align === 'center') startX = x - advW / 2;
+    else if (align === 'right' || align === 'end') startX = x - advW;
+
+    const pad = Math.max(8, Math.ceil(fontPx * 0.3 + eff.textGlassBlur * 0.65 * eff.u));
+    const minRelX = Math.min(0, box.inkLeft);
+    const maxRelX = Math.max(advW, box.inkRight);
+    const asc = Math.max(fontPx * 0.72, box.inkAscent);
+    const desc = Math.max(fontPx * 0.22, box.inkDescent);
+
+    const maskX = Math.floor(startX + minRelX - pad);
+    const maskY = Math.floor(y - asc - pad);
+    const maskW = Math.max(8, Math.ceil(maxRelX - minRelX + pad * 2));
+    const maskH = Math.max(8, Math.ceil(asc + desc + pad * 2));
+
+    reusableTextGlassCanvas = getScratchCanvas(reusableTextGlassCanvas, maskW, maskH);
+    const gCtx = reusableTextGlassCanvas.getContext('2d');
+    if (gCtx) {
+      gCtx.clearRect(0, 0, maskW, maskH);
+      gCtx.save();
+      gCtx.translate(-maskX, -maskY);
+      gCtx.font = fontStr;
+      gCtx.textBaseline = ctx.textBaseline;
+      gCtx.fillStyle = '#FFFFFF';
+      drawTrackedTextRaw(gCtx, text, x, y, spacing, align, false);
+      gCtx.restore();
+
+      // Clip Gaussian-blurred underlying card/photo inside the text glyphs
+      gCtx.save();
+      gCtx.globalCompositeOperation = 'source-in';
+      const srcX = Math.max(0, maskX);
+      const srcY = Math.max(0, maskY);
+      const srcW = Math.min(eff.blurredCanvas.width - srcX, maskW - (srcX - maskX));
+      const srcH = Math.min(eff.blurredCanvas.height - srcY, maskH - (srcY - maskY));
+      if (srcW > 0 && srcH > 0) {
+        gCtx.drawImage(eff.blurredCanvas, srcX, srcY, srcW, srcH, srcX - maskX, srcY - maskY, srcW, srcH);
+      }
+
+      // Apply crystalline frosted sheen & balanced tint so glass reads clearly on both photos and solid paper
+      gCtx.globalCompositeOperation = 'source-atop';
+      const parsedFill = parseColorRgba(currentFill);
+      const sheenGrad = gCtx.createLinearGradient(0, pad * 0.5, 0, maskH - pad * 0.5);
+      const topWhite = 0.28 + strength * 0.34;
+      const botWhite = 0.08 + strength * 0.16;
+      sheenGrad.addColorStop(0, `rgba(255, 255, 255, ${topWhite.toFixed(2)})`);
+      sheenGrad.addColorStop(0.55, `rgba(255, 255, 255, ${(botWhite + 0.05).toFixed(2)})`);
+      sheenGrad.addColorStop(1, `rgba(255, 255, 255, ${botWhite.toFixed(2)})`);
+      gCtx.fillStyle = sheenGrad;
+      gCtx.fillRect(0, 0, maskW, maskH);
+
+      if (parsedFill) {
+        // Blend original text hue strongly at low blur, gradually turning more translucent frosted at high blur
+        const colorMix = 0.55 - strength * 0.3;
+        gCtx.fillStyle = `rgba(${parsedFill.r}, ${parsedFill.g}, ${parsedFill.b}, ${colorMix.toFixed(2)})`;
+        gCtx.fillRect(0, 0, maskW, maskH);
+      }
+      gCtx.restore();
+
+      // Optical frosted diffusion halo around the glyph (scales visibly with slider value)
+      ctx.save();
+      const opticalBlur = Math.max(1, eff.textGlassBlur * 0.32 * eff.u);
+      ctx.shadowColor = `rgba(0, 0, 0, ${(0.18 + strength * 0.14).toFixed(2)})`;
+      ctx.shadowBlur = Math.max(3, 6 * eff.u + eff.textGlassBlur * 0.55 * eff.u);
+      ctx.shadowOffsetY = Math.max(1, (1.5 + strength * 2) * eff.u);
+      if ('filter' in ctx && eff.textGlassBlur >= 2) {
+        ctx.filter = `blur(${(opticalBlur * 0.32).toFixed(2)}px)`;
+      }
+      ctx.drawImage(reusableTextGlassCanvas, maskX, maskY);
+      ctx.restore();
+
+      // Subtle crystalline top/inner edge highlight
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 255, 255, ${(0.32 + strength * 0.38).toFixed(2)})`;
+      ctx.lineWidth = Math.max(0.75, Math.min(2.2, fontPx * 0.028 * (0.8 + strength * 0.5)));
+      ctx.lineJoin = 'round';
+      drawTrackedTextRaw(ctx, text, x, y, spacing, align, true);
+      ctx.restore();
+
+      ctx.restore();
+      return advW;
+    }
+  }
+
+  const w = drawTrackedTextRaw(ctx, text, x, y, spacing, align, false);
+  ctx.restore();
+  return w;
+};
+
+const measureTrackedInkBox = (ctx: CanvasRenderingContext2D, text: string, spacing: number) => {
+  const advanceW = measureTrackedText(ctx, text, spacing);
+  if (!text) {
+    return {
+      advanceW: 0,
+      inkLeft: 0,
+      inkRight: 0,
+      inkWidth: 0,
+      inkAscent: 0,
+      inkDescent: 0,
+    };
+  }
+  const prevAlign = ctx.textAlign;
+  ctx.textAlign = 'left';
+  let cursor = 0;
+  let inkLeft = Infinity;
+  let inkRight = -Infinity;
+  let inkAscent = 0;
+  let inkDescent = 0;
+  let hasMetrics = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const m = ctx.measureText(ch);
+    if (typeof m.actualBoundingBoxAscent === 'number' && typeof m.actualBoundingBoxDescent === 'number') {
+      hasMetrics = true;
+      const cLeft = cursor - (typeof m.actualBoundingBoxLeft === 'number' ? m.actualBoundingBoxLeft : 0);
+      const cRight = cursor + (typeof m.actualBoundingBoxRight === 'number' ? m.actualBoundingBoxRight : m.width);
+      if (cLeft < inkLeft) inkLeft = cLeft;
+      if (cRight > inkRight) inkRight = cRight;
+      if (m.actualBoundingBoxAscent > inkAscent) inkAscent = m.actualBoundingBoxAscent;
+      if (m.actualBoundingBoxDescent > inkDescent) inkDescent = m.actualBoundingBoxDescent;
+    }
+    cursor += m.width + (i < text.length - 1 ? spacing : 0);
+  }
+  ctx.textAlign = prevAlign;
+
+  if (!hasMetrics || !Number.isFinite(inkLeft) || !Number.isFinite(inkRight)) {
+    return {
+      advanceW,
+      inkLeft: 0,
+      inkRight: advanceW,
+      inkWidth: advanceW,
+      inkAscent: 0,
+      inkDescent: 0,
+    };
+  }
+
+  return {
+    advanceW,
+    inkLeft,
+    inkRight,
+    inkWidth: Math.max(0, inkRight - inkLeft),
+    inkAscent,
+    inkDescent,
+  };
+};
+
+const getCollageCells = (
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  layout: CollageLayout,
+  gap: number
+): Array<{ x: number; y: number; w: number; h: number }> => {
+  const g = Math.max(0, Math.min(gap, Math.min(w, h) * 0.16));
+  if (layout === '2h') {
+    const cw = (w - g) / 2;
+    return [
+      { x, y, w: cw, h },
+      { x: x + cw + g, y, w: cw, h },
+    ];
+  }
+  if (layout === '2v') {
+    const ch = (h - g) / 2;
+    return [
+      { x, y, w, h: ch },
+      { x, y: y + ch + g, w, h: ch },
+    ];
+  }
+  if (layout === '3t') {
+    const topH = (h - g) * 0.54;
+    const botH = h - g - topH;
+    const cw = (w - g) / 2;
+    return [
+      { x, y, w, h: topH },
+      { x, y: y + topH + g, w: cw, h: botH },
+      { x: x + cw + g, y: y + topH + g, w: cw, h: botH },
+    ];
+  }
+  if (layout === '3l') {
+    const leftW = (w - g) * 0.54;
+    const rightW = w - g - leftW;
+    const ch = (h - g) / 2;
+    return [
+      { x, y, w: leftW, h },
+      { x: x + leftW + g, y, w: rightW, h: ch },
+      { x: x + leftW + g, y: y + ch + g, w: rightW, h: ch },
+    ];
+  }
+  if (layout === '4g') {
+    const cw = (w - g) / 2;
+    const ch = (h - g) / 2;
+    return [
+      { x, y, w: cw, h: ch },
+      { x: x + cw + g, y, w: cw, h: ch },
+      { x, y: y + ch + g, w: cw, h: ch },
+      { x: x + cw + g, y: y + ch + g, w: cw, h: ch },
+    ];
+  }
+  // 6g adaptive grid
+  const cols = w > h ? 3 : 2;
+  const rows = w > h ? 2 : 3;
+  const cw = (w - g * (cols - 1)) / cols;
+  const ch = (h - g * (rows - 1)) / rows;
+  const out: Array<{ x: number; y: number; w: number; h: number }> = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      out.push({ x: x + c * (cw + g), y: y + r * (ch + g), w: cw, h: ch });
+    }
+  }
+  return out;
+};
+
+const extractPhotoPalette = (img: HTMLImageElement) => {
+  const c = document.createElement('canvas');
+  c.width = 24;
+  c.height = 24;
+  const cx = c.getContext('2d');
+  if (!cx) {
+    return {
+      textColor: '#1E1E1E',
+      accentColor: '#B55D4C',
+      weekendColor: '#B55D4C',
+      asciiColor: '#39FF88',
+      gradColors: ['#38BDF8', '#A855F7', '#F472B6'],
+    };
+  }
+  cx.drawImage(img, 0, 0, 24, 24);
+  const { data } = cx.getImageData(0, 0, 24, 24);
+  const samples: Array<{ r: number; g: number; b: number; sat: number; lum: number }> = [];
+  let sumLum = 0;
+
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 40) continue;
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const sat = max === 0 ? 0 : (max - min) / max;
+    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    sumLum += lum;
+    samples.push({ r, g, b, sat, lum });
+  }
+  const toHex = (r: number, g: number, b: number) =>
+    '#' +
+    [r, g, b]
+      .map((n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0'))
+      .join('')
+      .toUpperCase();
+
+  const bySat = [...samples].sort((a, b) => b.sat - a.sat);
+  const p1 = bySat[Math.floor(bySat.length * 0.08)] || { r: 92, g: 135, b: 196, sat: 0.5, lum: 0.5 };
+  const p2 = bySat.find(
+    (s) => Math.hypot(s.r - p1.r, s.g - p1.g, s.b - p1.b) > 75
+  ) || bySat[Math.floor(bySat.length * 0.3)] || p1;
+  const p3 = bySat[Math.floor(bySat.length * 0.55)] || p2;
+
+  const avgLum = samples.length > 0 ? sumLum / samples.length : 0.5;
+  const accentHex = toHex(p1.r, p1.g, p1.b);
+  const weekendHex = toHex(p2.r, p2.g, p2.b);
+  const darkText = toHex(p1.r * 0.25, p1.g * 0.25, p1.b * 0.28);
+  const lightText = toHex(225 + p1.r * 0.11, 225 + p1.g * 0.11, 225 + p1.b * 0.11);
+
+  return {
+    textColor: avgLum > 0.52 ? darkText : lightText,
+    accentColor: accentHex,
+    weekendColor: weekendHex,
+    asciiColor: accentHex,
+    gradColors: [toHex(p1.r, p1.g, p1.b), toHex(p2.r, p2.g, p2.b), toHex(p3.r, p3.g, p3.b)],
+  };
+};
+
+// Deterministic PRNG for torn paper edges
+const seededRandom = (seed: number) => {
+  let s = seed % 2147483647;
+  if (s <= 0) s += 2147483646;
+  return () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+};
+
+const hexToRgba = (hex: string, alpha: number) => {
+  const clean = hex.replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean;
+  const num = parseInt(full, 16);
+  if (Number.isNaN(num)) return `rgba(0,0,0,${alpha})`;
+  const r = (num >> 16) & 255;
+  const g = (num >> 8) & 255;
+  const b = num & 255;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+};
+
+const getCalendarMatrix = (year: number, month: number, weekStartsMonday: boolean) => {
+  const firstDay = new Date(year, month - 1, 1).getDay();
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const leading = weekStartsMonday ? (firstDay === 0 ? 6 : firstDay - 1) : firstDay;
+  const cells: (number | null)[] = [];
+  for (let i = 0; i < leading; i++) cells.push(null);
+  for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+  while (cells.length % 7 !== 0) cells.push(null);
+  const rows: (number | null)[][] = [];
+  for (let i = 0; i < cells.length; i += 7) {
+    rows.push(cells.slice(i, i + 7));
+  }
+  return { rows, daysInMonth };
+};
+
+const isWeekendCol = (colIndex: number, weekStartsMonday: boolean) => {
+  return weekStartsMonday ? colIndex === 5 || colIndex === 6 : colIndex === 0 || colIndex === 6;
+};
+
+const isWeekendDay = (year: number, month: number, day: number) => {
+  const d = new Date(year, month - 1, day).getDay();
+  return d === 0 || d === 6;
+};
+
+const addDaysToDate = (year: number, month: number, day: number, delta: number) => {
+  const dt = new Date(year, month - 1, day + delta);
+  return { year: dt.getFullYear(), month: dt.getMonth() + 1, day: dt.getDate() };
+};
+
+const toIsoDateKey = (year: number, month: number, day: number) =>
+  `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+
+// Official China statutory holiday ranges (2024–2027) + dynamic lunar/solar fallback
+const STATUTORY_HOLIDAY_RANGES: Array<[string, string, string]> = [
+  // 2024
+  ['2024-01-01', '2024-01-01', '元旦'],
+  ['2024-02-10', '2024-02-17', '春节'],
+  ['2024-04-04', '2024-04-06', '清明'],
+  ['2024-05-01', '2024-05-05', '劳动节'],
+  ['2024-06-10', '2024-06-10', '端午'],
+  ['2024-09-15', '2024-09-17', '中秋'],
+  ['2024-10-01', '2024-10-07', '国庆'],
+  // 2025
+  ['2025-01-01', '2025-01-01', '元旦'],
+  ['2025-01-28', '2025-02-04', '春节'],
+  ['2025-04-04', '2025-04-06', '清明'],
+  ['2025-05-01', '2025-05-05', '劳动节'],
+  ['2025-05-31', '2025-06-02', '端午'],
+  ['2025-10-01', '2025-10-08', '国庆中秋'],
+  // 2026
+  ['2026-01-01', '2026-01-03', '元旦'],
+  ['2026-02-15', '2026-02-23', '春节'],
+  ['2026-04-04', '2026-04-06', '清明'],
+  ['2026-05-01', '2026-05-05', '劳动节'],
+  ['2026-06-19', '2026-06-21', '端午'],
+  ['2026-09-25', '2026-09-27', '中秋'],
+  ['2026-10-01', '2026-10-07', '国庆'],
+  // 2027
+  ['2027-01-01', '2027-01-03', '元旦'],
+  ['2027-02-06', '2027-02-12', '春节'],
+  ['2027-04-04', '2027-04-06', '清明'],
+  ['2027-05-01', '2027-05-05', '劳动节'],
+  ['2027-06-09', '2027-06-11', '端午'],
+  ['2027-09-15', '2027-09-17', '中秋'],
+  ['2027-10-01', '2027-10-07', '国庆'],
+];
+
+const getLunarMonthDay = (dt: Date): { month: number; day: number } | null => {
+  try {
+    const parts = new Intl.DateTimeFormat('en-u-ca-chinese', {
+      month: 'numeric',
+      day: 'numeric',
+    }).formatToParts(dt);
+    const mStr = parts.find(p => p.type === 'month')?.value || '';
+    const dStr = parts.find(p => p.type === 'day')?.value || '';
+    const m = parseInt(mStr.replace(/\D/g, ''), 10);
+    const d = parseInt(dStr.replace(/\D/g, ''), 10);
+    if (!Number.isNaN(m) && !Number.isNaN(d)) return { month: m, day: d };
+  } catch {
+    // Fallback if Chinese calendar locale unavailable
+  }
+  return null;
+};
+
+const getStatutoryHolidayName = (year: number, month: number, day: number): string | null => {
+  const iso = toIsoDateKey(year, month, day);
+  for (const [start, end, name] of STATUTORY_HOLIDAY_RANGES) {
+    if (iso >= start && iso <= end) return name;
+  }
+  if (year >= 2024 && year <= 2027) return null;
+
+  // Dynamic fallback for other years
+  if (month === 1 && day === 1) return '元旦';
+  if (month === 5 && day === 1) return '劳动节';
+  if (month === 10 && day >= 1 && day <= 3) return '国庆';
+  const y2 = year % 100;
+  const qingmingDay = Math.floor(y2 * 0.2422 + 4.81) - Math.floor(y2 / 4);
+  if (month === 4 && day === qingmingDay) return '清明';
+
+  const lunar = getLunarMonthDay(new Date(year, month - 1, day));
+  if (lunar) {
+    if (lunar.month === 1 && lunar.day >= 1 && lunar.day <= 3) return '春节';
+    if (lunar.month === 5 && lunar.day === 5) return '端午';
+    if (lunar.month === 8 && lunar.day === 15) return '中秋';
+    const nextLunar = getLunarMonthDay(new Date(year, month - 1, day + 1));
+    if (nextLunar && nextLunar.month === 1 && nextLunar.day === 1) return '除夕';
+  }
+  return null;
+};
+
+const isColorLight = (hex: string) => {
+  const clean = hex.replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean;
+  const num = parseInt(full, 16);
+  if (Number.isNaN(num)) return false;
+  const r = (num >> 16) & 255;
+  const g = (num >> 8) & 255;
+  const b = num & 255;
+  return (r * 299 + g * 587 + b * 114) / 1000 > 175;
+};
+
+const drawDateMarker = (
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  markStyle: HolidayMarkStyle,
+  color: string,
+  seed: number
+) => {
+  ctx.save();
+  if (markStyle === 'fill') {
+    ctx.fillStyle = hexToRgba(color, 0.92);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (markStyle === 'highlight') {
+    ctx.translate(cx, cy);
+    ctx.rotate(-0.09);
+    const hw = r * 2.18;
+    const hh = r * 1.48;
+    ctx.fillStyle = hexToRgba(color, 0.28);
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(-hw / 2, -hh / 2, hw, hh, r * 0.45);
+    else ctx.rect(-hw / 2, -hh / 2, hw, hh);
+    ctx.fill();
+  } else if (markStyle === 'dashed') {
+    ctx.strokeStyle = hexToRgba(color, 0.92);
+    ctx.lineWidth = Math.max(1.2, r * 0.13);
+    ctx.lineCap = 'round';
+    ctx.setLineDash([r * 0.36, r * 0.24]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 1.04, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  } else if (markStyle === 'circle') {
+    ctx.strokeStyle = hexToRgba(color, 0.92);
+    ctx.lineWidth = Math.max(1.3, r * 0.135);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 1.04, 0, Math.PI * 2);
+    ctx.stroke();
+  } else {
+    // 'handdrawn' — organic sketchy ink/brush circle around the date
+    const rand = seededRandom(seed);
+    ctx.strokeStyle = hexToRgba(color, 0.9);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const rx = r * (1.08 + (rand() - 0.5) * 0.08);
+    const ry = r * (0.98 + (rand() - 0.5) * 0.08);
+    const tilt = (rand() - 0.5) * 0.35;
+    const startAng = -Math.PI * 0.65 + (rand() - 0.5) * 0.4;
+    const totalAng = Math.PI * 2.22;
+    const steps = 26;
+
+    ctx.lineWidth = Math.max(1.4, r * 0.145);
+    ctx.beginPath();
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const ang = startAng + t * totalAng;
+      const spiral = 1 + (t - 0.5) * 0.06 + Math.sin(ang * 3 + seed) * 0.035;
+      const lx = Math.cos(ang) * rx * spiral;
+      const ly = Math.sin(ang) * ry * spiral;
+      const px = cx + lx * Math.cos(tilt) - ly * Math.sin(tilt);
+      const py = cy + lx * Math.sin(tilt) + ly * Math.cos(tilt);
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+};
+
+const createTornEdgePath = (
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  amp: number,
+  step: number,
+  seed: number,
+  bottomOnly: boolean
+) => {
+  const rand = seededRandom(seed);
+  ctx.beginPath();
+  if (bottomOnly) {
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + w, y);
+    ctx.lineTo(x + w, y + h);
+    for (let px = x + w; px >= x; px -= step) {
+      ctx.lineTo(px, y + h + (rand() - 0.5) * amp * 2);
+    }
+    ctx.closePath();
+    return;
+  }
+
+  ctx.moveTo(x, y);
+  for (let px = x; px <= x + w; px += step) ctx.lineTo(px, y + (rand() - 0.5) * amp * 2);
+  for (let py = y; py <= y + h; py += step) ctx.lineTo(x + w + (rand() - 0.5) * amp * 2, py);
+  for (let px = x + w; px >= x; px -= step) ctx.lineTo(px, y + h + (rand() - 0.5) * amp * 2);
+  for (let py = y + h; py >= y; py -= step) ctx.lineTo(x + (rand() - 0.5) * amp * 2, py);
+  ctx.closePath();
+};
+
+const createStampEdgePath = (
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) => {
+  const spacing = r * 2.9;
+  const countX = Math.max(4, Math.floor(w / spacing));
+  const countY = Math.max(4, Math.floor(h / spacing));
+  const stepX = w / countX;
+  const stepY = h / countY;
+
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  for (let i = 0; i < countX; i++) {
+    const cx = x + stepX * (i + 0.5);
+    ctx.lineTo(cx - r, y);
+    ctx.arc(cx, y, r, Math.PI, 0, true);
+  }
+  ctx.lineTo(x + w, y);
+  for (let i = 0; i < countY; i++) {
+    const cy = y + stepY * (i + 0.5);
+    ctx.lineTo(x + w, cy - r);
+    ctx.arc(x + w, cy, r, -Math.PI / 2, Math.PI / 2, true);
+  }
+  ctx.lineTo(x + w, y + h);
+  for (let i = countX - 1; i >= 0; i--) {
+    const cx = x + stepX * (i + 0.5);
+    ctx.lineTo(cx + r, y + h);
+    ctx.arc(cx, y + h, r, 0, Math.PI, true);
+  }
+  ctx.lineTo(x, y + h);
+  for (let i = countY - 1; i >= 0; i--) {
+    const cy = y + stepY * (i + 0.5);
+    ctx.lineTo(x, cy + r);
+    ctx.arc(x, cy, r, Math.PI / 2, -Math.PI / 2, true);
+  }
+  ctx.closePath();
+};
+
+const drawWashiTapeStrip = (
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  w: number,
+  h: number,
+  angleDeg: number,
+  color: string,
+  seed: number
+) => {
+  const rand = seededRandom(seed);
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate((angleDeg * Math.PI) / 180);
+  ctx.shadowColor = 'rgba(0,0,0,0.18)';
+  ctx.shadowBlur = h * 0.25;
+  ctx.shadowOffsetY = h * 0.08;
+
+  const teeth = 7;
+  const jag = h * 0.16;
+  ctx.beginPath();
+  ctx.moveTo(-w / 2, -h / 2);
+  ctx.lineTo(w / 2, -h / 2);
+  for (let i = 1; i < teeth; i++) {
+    ctx.lineTo(w / 2 + (rand() - 0.5) * jag * 1.4, -h / 2 + (h / teeth) * i);
+  }
+  ctx.lineTo(w / 2, h / 2);
+  ctx.lineTo(-w / 2, h / 2);
+  for (let i = teeth - 1; i > 0; i--) {
+    ctx.lineTo(-w / 2 + (rand() - 0.5) * jag * 1.4, -h / 2 + (h / teeth) * i);
+  }
+  ctx.closePath();
+  ctx.fillStyle = hexToRgba(color, 0.78);
+  ctx.fill();
+
+  ctx.shadowColor = 'transparent';
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  ctx.lineWidth = Math.max(1, h * 0.08);
+  const gap = h * 0.45;
+  for (let sx = -w; sx < w; sx += gap) {
+    ctx.beginPath();
+    ctx.moveTo(sx, -h);
+    ctx.lineTo(sx + h * 1.2, h);
+    ctx.stroke();
+  }
+  ctx.restore();
+};
+
+const drawPostmarkStamp = (
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  year: number,
+  month: number,
+  color: string
+) => {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate((-16 * Math.PI) / 180);
+  ctx.globalAlpha = 0.62;
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = Math.max(1.5, r * 0.045);
+
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.lineWidth = Math.max(1, r * 0.03);
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.78, -r * 0.24); ctx.lineTo(r * 0.78, -r * 0.24);
+  ctx.moveTo(-r * 0.78, r * 0.24); ctx.lineTo(r * 0.78, r * 0.24);
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `700 ${Math.round(r * 0.26)}px "Courier Prime", Consolas, monospace`;
+  ctx.fillText(`${year}.${String(month).padStart(2, '0')}`, 0, 0);
+  ctx.font = `600 ${Math.round(r * 0.16)}px sans-serif`;
+  ctx.fillText('CAPYPOLA', 0, -r * 0.5);
+  ctx.fillText('MEMORY', 0, r * 0.5);
+
+  ctx.lineWidth = Math.max(1, r * 0.032);
+  for (let i = -2; i <= 2; i++) {
+    const wy = i * r * 0.2;
+    ctx.beginPath();
+    ctx.moveTo(r * 1.15, wy);
+    ctx.bezierCurveTo(r * 1.5, wy - r * 0.1, r * 1.8, wy + r * 0.1, r * 2.15, wy);
+    ctx.stroke();
+  }
+  ctx.restore();
+};
+
+const drawPaperclip = (ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, color: string) => {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate((12 * Math.PI) / 180);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(2, size * 0.075);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.shadowColor = 'rgba(0,0,0,0.22)';
+  ctx.shadowBlur = size * 0.12;
+  ctx.shadowOffsetX = size * 0.05;
+  ctx.shadowOffsetY = size * 0.08;
+
+  const w = size * 0.34;
+  const h = size;
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.35, h * 0.2);
+  ctx.lineTo(-w * 0.35, -h * 0.35);
+  ctx.arc(0, -h * 0.35, w * 0.35, Math.PI, 0, false);
+  ctx.lineTo(w * 0.35, h * 0.36);
+  ctx.arc(-w * 0.05, h * 0.36, w * 0.4, 0, Math.PI, false);
+  ctx.lineTo(-w * 0.45, -h * 0.22);
+  ctx.stroke();
+  ctx.restore();
+};
+
+const drawStarSticker = (ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, color: string) => {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate((-14 * Math.PI) / 180);
+  ctx.fillStyle = hexToRgba(color, 0.85);
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const rad = (i * Math.PI) / 4;
+    const dist = i % 2 === 0 ? r : r * 0.28;
+    const px = Math.cos(rad) * dist;
+    const py = Math.sin(rad) * dist;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+};
+
+const drawViewfinderCorners = (
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  u: number,
+  color: string
+) => {
+  const pad = 42 * u;
+  const len = 44 * u;
+  ctx.save();
+  ctx.strokeStyle = hexToRgba(color, 0.6);
+  ctx.lineWidth = Math.max(1.5, 2.5 * u);
+  ctx.beginPath();
+  ctx.moveTo(pad, pad + len); ctx.lineTo(pad, pad); ctx.lineTo(pad + len, pad);
+  ctx.moveTo(w - pad - len, pad); ctx.lineTo(w - pad, pad); ctx.lineTo(w - pad, pad + len);
+  ctx.moveTo(pad, h - pad - len); ctx.lineTo(pad, h - pad); ctx.lineTo(pad + len, h - pad);
+  ctx.moveTo(w - pad - len, h - pad); ctx.lineTo(w - pad, h - pad); ctx.lineTo(w - pad, h - pad - len);
+  ctx.stroke();
+
+  const cross = 10 * u;
+  ctx.lineWidth = Math.max(1, 1.5 * u);
+  ctx.globalAlpha = 0.45;
+  ctx.beginPath();
+  ctx.moveTo(w / 2 - cross, pad); ctx.lineTo(w / 2 + cross, pad);
+  ctx.moveTo(pad, h / 2 - cross); ctx.lineTo(pad, h / 2 + cross);
+  ctx.moveTo(w - pad, h / 2 - cross); ctx.lineTo(w - pad, h / 2 + cross);
+  ctx.stroke();
+  ctx.restore();
+};
+
+const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedded = false }) => {
+  const now = new Date();
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>('base');
+  const [calendarMode, setCalendarMode] = useCachedState<VaultKind>('calendar:mode', 'monthly');
+  const [activeSide, setActiveSide] = useCachedState<CardSide>('calendar:activeSide', 'front');
+  const [frontStyle, setFrontStyle] = useCachedState<CalendarStyleState>('calendar:style', DEFAULT_STYLE);
+  const [backStyle, setBackStyle] = useCachedState<CalendarStyleState>('calendar:style_back_v2', DEFAULT_BACK_STYLE);
+
+  const style = activeSide === 'front' ? frontStyle : backStyle;
+  const setStyle: React.Dispatch<React.SetStateAction<CalendarStyleState>> =
+    activeSide === 'front' ? setFrontStyle : setBackStyle;
+
+  const [sizePresetId, setSizePresetId] = useState<string>('3:4');
+  const [monthlySize, setMonthlySize] = useState<{ w: number; h: number }>({ w: 2400, h: 3200 });
+  const [customRatioW, setCustomRatioW] = useState<number>(3);
+  const [customRatioH, setCustomRatioH] = useState<number>(4);
+  const [isCustomSize, setIsCustomSize] = useState<boolean>(false);
+
+  const canvasSize = calendarMode === 'daily'
+    ? { w: DAILY_FIXED_SIZE.w, h: DAILY_FIXED_SIZE.h }
+    : monthlySize;
+
+  const [frontImages, setFrontImages] = useState<CalendarImageItem[]>([]);
+  const [backImages, setBackImages] = useState<CalendarImageItem[]>([]);
+  const [frontActiveImageId, setFrontActiveImageId] = useState<string | null>(null);
+  const [backActiveImageId, setBackActiveImageId] = useState<string | null>(null);
+  const [autoIncrementDate, setAutoIncrementDate] = useState<boolean>(true);
+  const [defaultYear, setDefaultYear] = useState<number>(now.getFullYear());
+  const [defaultMonth, setDefaultMonth] = useState<number>(now.getMonth() + 1);
+  const [defaultDay, setDefaultDay] = useState<number>(now.getDate());
+  const [frontDefaultTransform, setFrontDefaultTransform] = useState<PhotoTransform>({ x: 0, y: -15, scale: 0.78, rotation: 0 });
+  const [backDefaultTransform, setBackDefaultTransform] = useState<PhotoTransform>({ x: 0, y: -15, scale: 0.78, rotation: 0 });
+
+  const images = activeSide === 'front' ? frontImages : backImages;
+  const setImages = activeSide === 'front' ? setFrontImages : setBackImages;
+  const activeImageId = activeSide === 'front' ? frontActiveImageId : backActiveImageId;
+  const setActiveImageId = activeSide === 'front' ? setFrontActiveImageId : setBackActiveImageId;
+  const defaultTransform = activeSide === 'front' ? frontDefaultTransform : backDefaultTransform;
+  const setDefaultTransform = activeSide === 'front' ? setFrontDefaultTransform : setBackDefaultTransform;
+
+  const [dragTarget, setDragTarget] = useState<DragTarget>('auto');
+  const [activeDragLayer, setActiveDragLayer] = useState<'photo' | 'calendar' | null>(null);
+  const [hoveredDay, setHoveredDay] = useState<string | null>(null);
+  const [hoveredPhoto, setHoveredPhoto] = useState<boolean>(false);
+  const [isNearCornerActions, setIsNearCornerActions] = useState<boolean>(false);
+  const [dragReorderIdx, setDragReorderIdx] = useState<number | null>(null);
+  const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
+  const [exportFormat, setExportFormat] = useState<'image/jpeg' | 'image/png' | 'application/pdf'>('image/png');
+  const [isProcessing, setIsProcessing] = useState<boolean>(false);
+  const [exportProgress, setExportProgress] = useState<string>('');
+  const [previewSrc, setPreviewSrc] = useState<string | null>(null);
+  const [isPreviewVisible, setIsPreviewVisible] = useState<boolean>(false);
+  const [fontsVersion, setFontsVersion] = useState(0);
+
+  // Vault (IndexedDB repository)
+  const [vaultItems, setVaultItems] = useState<VaultItem[]>([]);
+  const [isVaultOpen, setIsVaultOpen] = useState<boolean>(false);
+  const [vaultTab, setVaultTab] = useState<VaultKind>('monthly');
+  const [vaultSelectedIds, setVaultSelectedIds] = useState<string[]>([]);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const canvasWrapRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const thumbDragHappenedRef = useRef(false);
+  const dragStartRef = useRef({ x: 0, y: 0, startPhotoX: 0, startPhotoY: 0, startCalX: 50, startCalY: 80 });
+  const dragMovedRef = useRef(false);
+  const dragPhotoIdRef = useRef<string | null>(null);
+  const photoBoundsRef = useRef<{ cx: number; cy: number; w: number; h: number; rotation: number } | null>(null);
+  const calBoundsRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
+  const collageCellBoundsRef = useRef<Array<{ index: number; x: number; y: number; w: number; h: number }>>([]);
+  const dayHitBoxesRef = useRef<Array<{ dateKey: string; day: number; x: number; y: number; r: number; isHoliday: boolean }>>([]);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastMsg(null), 2400);
+  }, []);
+
+  // Load Vault items & watch webfont readiness
+  useEffect(() => {
+    getAllVaultItems().then(setVaultItems).catch(() => {});
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => setFontsVersion(v => v + 1));
+    }
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const activeImage = images.find(img => img.id === activeImageId) || null;
+  const currentYear = activeImage ? activeImage.year : defaultYear;
+  const currentMonth = activeImage ? activeImage.month : defaultMonth;
+  const currentDay = activeImage ? activeImage.day : defaultDay;
+  const currentTransform = activeImage ? activeImage.transform : defaultTransform;
+
+  const monthlyVaultItems = useMemo(() => vaultItems.filter(v => v.kind === 'monthly'), [vaultItems]);
+  const dailyVaultItems = useMemo(() => vaultItems.filter(v => v.kind === 'daily'), [vaultItems]);
+
+  // Noise tile
+  const noiseCanvas = useMemo(() => {
+    const c = document.createElement('canvas');
+    c.width = 180;
+    c.height = 180;
+    const ctx = c.getContext('2d');
+    if (ctx) {
+      const imgData = ctx.createImageData(c.width, c.height);
+      const data = imgData.data;
+      for (let i = 0; i < data.length; i += 4) {
+        const v = Math.random() * 255;
+        data[i] = v;
+        data[i + 1] = v;
+        data[i + 2] = v;
+        data[i + 3] = 28;
+      }
+      ctx.putImageData(imgData, 0, 0);
+    }
+    return c;
+  }, []);
+
+  const theme = {
+    bgItem: flatSurfaceClass(isDark),
+    bgInput: flatInputClass(isDark),
+    border: flatDividerClass(isDark),
+    textMain: isDark ? 'text-white/85' : 'text-[#141416]',
+    textHighlight: isDark ? 'text-white' : 'text-[#141416]',
+    textMuted: isDark ? 'text-white/50' : 'text-[#6c6c75]',
+    btnBg: flatSecondaryBtnClass(isDark),
+    primaryBtnBg: flatPrimaryBtnClass(isDark),
+    activeTab: isDark ? 'bg-[#f4f4f5] text-[#141416]' : 'bg-[#141416] text-white',
+    checkboxCls: isDark ? 'accent-white' : 'accent-[#141416]',
+  };
+
+  const uiPanelStyle = glassPanelStyle(isDark);
+
+  const previewDims = useMemo(() => {
+    const MAX_PREVIEW_SIZE = 1200;
+    if (canvasSize.w <= MAX_PREVIEW_SIZE && canvasSize.h <= MAX_PREVIEW_SIZE) {
+      return { w: canvasSize.w, h: canvasSize.h };
+    }
+    const ratio = canvasSize.w / canvasSize.h;
+    if (canvasSize.w > canvasSize.h) {
+      return { w: MAX_PREVIEW_SIZE, h: Math.round(MAX_PREVIEW_SIZE / ratio) };
+    }
+    return { w: Math.round(MAX_PREVIEW_SIZE * ratio), h: MAX_PREVIEW_SIZE };
+  }, [canvasSize]);
+
+  // --- SWITCH BETWEEN MONTHLY & DAILY MODE ---
+  const handleSwitchCalendarMode = (mode: VaultKind) => {
+    if (mode === calendarMode) return;
+    setCalendarMode(mode);
+    setVaultTab(mode);
+    if (mode === 'daily') {
+      // Fix size to 88x107mm, default uploaded photo full-bleed cover, clean polaroid-left preset
+      const applyDailyDefaults = (prev: CalendarStyleState): CalendarStyleState => ({
+        ...prev,
+        photoFit: 'cover',
+        photoRadius: 0,
+        photoBorder: 0,
+        polaroidBottom: false,
+        photoShadow: 0,
+        tapeStyle: 'none',
+        edgeStyle: 'normal',
+        fontFamily: FONTS[0].value,
+        dailyPreset: 'polaroid_left',
+        calX: 28,
+        calY: 89,
+        headerScale: 1,
+        headerLetterSpacing: 0,
+        headerLineHeight: 1.2,
+        bodyScale: 1,
+        bodyLetterSpacing: 2,
+        bodyLineHeight: 1.35,
+        calBgOpacity: 0,
+        textColor: '#2A2724',
+        weekendColor: '#B55D4C',
+      });
+      setFrontStyle(applyDailyDefaults);
+      setBackStyle(applyDailyDefaults);
+      const fullTransform: PhotoTransform = { x: 0, y: 0, scale: 1, rotation: 0 };
+      setFrontDefaultTransform(fullTransform);
+      setBackDefaultTransform(fullTransform);
+      setFrontImages(prev => prev.map(item => ({ ...item, transform: { ...fullTransform } })));
+      setBackImages(prev => prev.map(item => ({ ...item, transform: { ...fullTransform } })));
+    } else {
+      // Restore balanced monthly editorial position
+      const applyMonthlyDefaults = (prev: CalendarStyleState): CalendarStyleState => ({
+        ...prev,
+        calX: 50,
+        calY: 80,
+        headerScale: 1,
+        headerLetterSpacing: 0,
+        headerLineHeight: 1.25,
+        bodyScale: 1,
+        bodyLetterSpacing: 0,
+        bodyLineHeight: 1.45,
+      });
+      setFrontStyle(applyMonthlyDefaults);
+      setBackStyle(applyMonthlyDefaults);
+    }
+  };
+
+  const applyDailyPreset = (preset: DailyPreset) => {
+    if (preset === 'polaroid_left') {
+      setStyle(prev => ({
+        ...prev,
+        dailyPreset: preset,
+        calX: 28,
+        calY: 89,
+        headerScale: 1,
+        bodyScale: 1,
+        bodyLetterSpacing: 2,
+        bodyLineHeight: 1.35,
+      }));
+    } else {
+      setStyle(prev => ({
+        ...prev,
+        dailyPreset: preset,
+        calX: 50,
+        calY: 89,
+        headerScale: 1,
+        bodyScale: 1,
+        bodyLetterSpacing: 3,
+        bodyLineHeight: 1.2,
+      }));
+    }
+  };
+
+  const updateStyle = <K extends keyof CalendarStyleState>(key: K, val: CalendarStyleState[K]) => {
+    setStyle(prev => ({ ...prev, [key]: val }));
+  };
+
+  const asciiCard: AsciiCardSettings = {
+    ...DEFAULT_ASCII_CARD_SETTINGS,
+    ...(style.asciiCard || {}),
+  };
+
+  const updateAsciiCard = <K extends keyof AsciiCardSettings>(key: K, val: AsciiCardSettings[K]) => {
+    setStyle(prev => ({
+      ...prev,
+      asciiCard: {
+        ...DEFAULT_ASCII_CARD_SETTINGS,
+        ...(prev.asciiCard || {}),
+        [key]: val,
+      },
+    }));
+  };
+
+  const patchAsciiCard = (patch: Partial<AsciiCardSettings>) => {
+    setStyle(prev => ({
+      ...prev,
+      asciiCard: {
+        ...DEFAULT_ASCII_CARD_SETTINGS,
+        ...(prev.asciiCard || {}),
+        ...patch,
+      },
+    }));
+  };
+
+  const updateCurrentTransform = (patch: Partial<PhotoTransform>) => {
+    if (activeImageId) {
+      setImages(prev => prev.map(item =>
+        item.id === activeImageId ? { ...item, transform: { ...item.transform, ...patch } } : item
+      ));
+    } else {
+      setDefaultTransform(prev => ({ ...prev, ...patch }));
+    }
+  };
+
+  const applyTransformToAll = () => {
+    setImages(prev => prev.map(item => ({ ...item, transform: { ...currentTransform } })));
+    showToast('已将当前图片位置与大小应用到全部');
+  };
+
+  const setCurrentDate = (nextYear: number, nextMonth: number, nextDay?: number) => {
+    let y = nextYear;
+    let m = nextMonth;
+    let d = nextDay ?? currentDay;
+    if (calendarMode === 'daily') {
+      const clamped = new Date(y, m - 1, Math.max(1, d));
+      y = clamped.getFullYear();
+      m = clamped.getMonth() + 1;
+      d = clamped.getDate();
+    } else {
+      if (m < 1) { m = 12; y -= 1; }
+      if (m > 12) { m = 1; y += 1; }
+      const maxD = new Date(y, m, 0).getDate();
+      d = Math.min(d, maxD);
+    }
+
+    if (activeImageId) {
+      setImages(prev => prev.map(item =>
+        item.id === activeImageId ? { ...item, year: y, month: m, day: d } : item
+      ));
+    } else {
+      setDefaultYear(y);
+      setDefaultMonth(m);
+      setDefaultDay(d);
+    }
+  };
+
+  const stepDailyDay = (delta: number) => {
+    const next = addDaysToDate(currentYear, currentMonth, currentDay, delta);
+    setCurrentDate(next.year, next.month, next.day);
+  };
+
+  const handleApplyArtPreset = (preset: ArtPreset) => {
+    setStyle(prev => ({ ...prev, ...preset.style }));
+    if (preset.photoTransform) {
+      const patch = preset.photoTransform;
+      if (activeImageId) {
+        setImages(prev => prev.map(item =>
+          item.id === activeImageId ? { ...item, transform: { ...item.transform, ...patch } } : item
+        ));
+      } else {
+        setDefaultTransform(prev => ({ ...prev, ...patch }));
+      }
+    }
+  };
+
+  const handlePresetSize = (preset: SizePreset) => {
+    if (calendarMode === 'daily') return;
+    setIsCustomSize(false);
+    if (sizePresetId === preset.id) {
+      setMonthlySize(prev => {
+        const swapped = { w: prev.h, h: prev.w };
+        setCustomRatioW(swapped.w);
+        setCustomRatioH(swapped.h);
+        return swapped;
+      });
+    } else {
+      setSizePresetId(preset.id);
+      setMonthlySize({ w: preset.w, h: preset.h });
+      setCustomRatioW(preset.w);
+      setCustomRatioH(preset.h);
+    }
+  };
+
+  const applyCustomRatio = (rw: number, rh: number) => {
+    const safeW = Math.max(1, rw);
+    const safeH = Math.max(1, rh);
+    const maxEdge = 3200;
+    if (safeW >= safeH) {
+      setMonthlySize({ w: maxEdge, h: Math.max(400, Math.round((maxEdge * safeH) / safeW)) });
+    } else {
+      setMonthlySize({ w: Math.max(400, Math.round((maxEdge * safeW) / safeH)), h: maxEdge });
+    }
+  };
+
+  // --- BATCH FILE UPLOAD (ORDERED INTO STAGING QUEUE) ---
+  const processFiles = (fileList: File[]) => {
+    const imageFiles = fileList.filter(f => f.type.startsWith('image/'));
+    if (imageFiles.length === 0) return;
+
+    const existingCount = images.length;
+    const baseYear = existingCount > 0 ? images[existingCount - 1].year : defaultYear;
+    const baseMonth = existingCount > 0 ? images[existingCount - 1].month : defaultMonth;
+    const baseDay = existingCount > 0 ? images[existingCount - 1].day : defaultDay;
+    const isCollage = (style.photoLayoutMode ?? 'single') === 'collage';
+    const initialTransform: PhotoTransform = calendarMode === 'daily' || isCollage
+      ? { x: 0, y: 0, scale: 1, rotation: 0 }
+      : { ...defaultTransform };
+
+    Promise.all(
+      imageFiles.map((file, idx) =>
+        new Promise<CalendarImageItem | null>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = (ev) => {
+            const src = ev.target?.result as string;
+            if (!src) {
+              resolve(null);
+              return;
+            }
+            const img = new Image();
+            img.onload = () => {
+              const offset = autoIncrementDate ? (existingCount > 0 ? idx + 1 : idx) : 0;
+              let itemYear = baseYear;
+              let itemMonth = baseMonth;
+              let itemDay = baseDay;
+
+              if (calendarMode === 'daily') {
+                const nextDt = addDaysToDate(baseYear, baseMonth, baseDay, offset);
+                itemYear = nextDt.year;
+                itemMonth = nextDt.month;
+                itemDay = nextDt.day;
+              } else {
+                const totalMonths = baseYear * 12 + (baseMonth - 1) + offset;
+                itemYear = Math.floor(totalMonths / 12);
+                itemMonth = (totalMonths % 12) + 1;
+              }
+
+              resolve({
+                id: `${Date.now()}-${existingCount + idx}-${Math.random().toString(36).slice(2, 7)}`,
+                name: file.name,
+                src,
+                img,
+                width: img.naturalWidth,
+                height: img.naturalHeight,
+                year: itemYear,
+                month: itemMonth,
+                day: itemDay,
+                transform: { ...initialTransform },
+              });
+            };
+            img.onerror = () => resolve(null);
+            img.src = src;
+          };
+          reader.onerror = () => resolve(null);
+          reader.readAsDataURL(file);
+        })
+      )
+    ).then((loaded) => {
+      const validItems = loaded.filter((item): item is CalendarImageItem => item !== null);
+      if (validItems.length === 0) return;
+      setImages(prev => {
+        const next = [...prev, ...validItems];
+        if (!activeImageId && validItems[0]) setActiveImageId(validItems[0].id);
+        return next;
+      });
+      if (validItems.length > 1) {
+        showToast(`已导入 ${validItems.length} 张图片到暂存区，可随时拖拽调换顺序`);
+      }
+    });
+  };
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      processFiles(Array.from(e.target.files));
+      e.target.value = '';
+    }
+  };
+
+  const reorderImages = (fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx) return;
+    setImages(prev => {
+      if (fromIdx < 0 || toIdx < 0 || fromIdx >= prev.length || toIdx >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      if (autoIncrementDate) {
+        const slotDates = prev.map(item => ({ year: item.year, month: item.month, day: item.day }));
+        return next.map((item, idx) => ({
+          ...item,
+          year: slotDates[idx].year,
+          month: slotDates[idx].month,
+          day: slotDates[idx].day,
+        }));
+      }
+      return next;
+    });
+  };
+
+  const reorderImagesByIds = (orderedIds: string[]) => {
+    setImages(prev => {
+      const byId = new Map(prev.map(item => [item.id, item]));
+      const next = orderedIds
+        .map(id => byId.get(id))
+        .filter((item): item is CalendarImageItem => Boolean(item));
+      if (next.length !== prev.length) return prev;
+      if (autoIncrementDate) {
+        const slotDates = prev.map(item => ({ year: item.year, month: item.month, day: item.day }));
+        return next.map((item, idx) => ({
+          ...item,
+          year: slotDates[idx].year,
+          month: slotDates[idx].month,
+          day: slotDates[idx].day,
+        }));
+      }
+      return next;
+    });
+  };
+
+  const handleAutoColorFromPhoto = () => {
+    const srcItem = activeImage || images[0];
+    if (!srcItem) {
+      showToast('请先上传至少一张照片');
+      return;
+    }
+    const pal = extractPhotoPalette(srcItem.img);
+    setStyle(prev => ({
+      ...prev,
+      textColor: pal.textColor,
+      accentColor: pal.accentColor,
+      weekendColor: pal.weekendColor,
+    }));
+    showToast('已从当前图片智能提取日历配色');
+  };
+
+  const deleteImage = (e: React.MouseEvent, id: string) => {
+    e.stopPropagation();
+    setImages(prev => {
+      const next = prev.filter(item => item.id !== id);
+      if (activeImageId === id) {
+        setActiveImageId(next.length > 0 ? next[0].id : null);
+      }
+      return next;
+    });
+  };
+
+  // --- CORE CANVAS RENDERER ---
+  const renderCalendarToCtx = useCallback(
+    (
+      ctx: CanvasRenderingContext2D,
+      width: number,
+      height: number,
+      targetImg: CalendarImageItem | null,
+      year: number,
+      month: number,
+      day: number,
+      transform: PhotoTransform,
+      options: { highQuality: boolean; showGuides: boolean }
+    ) => {
+      const u = Math.min(width, height) / 1000;
+      ctx.save();
+      if (options.highQuality) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+      }
+
+      // 1. Card Base Background
+      ctx.fillStyle = style.bgColor;
+      ctx.fillRect(0, 0, width, height);
+
+      // 2. Card Texture
+      if (style.cardTexture !== 'none' && style.textureOpacity > 0) {
+        ctx.save();
+        ctx.globalAlpha = style.textureOpacity;
+        if (style.cardTexture === 'paper' || style.cardTexture === 'kraft') {
+          const pat = ctx.createPattern(noiseCanvas, 'repeat');
+          if (pat) {
+            ctx.fillStyle = pat;
+            ctx.fillRect(0, 0, width, height);
+          }
+          if (style.cardTexture === 'kraft') {
+            ctx.fillStyle = 'rgba(130, 92, 54, 0.08)';
+            ctx.fillRect(0, 0, width, height);
+          }
+        } else if (style.cardTexture === 'dots') {
+          ctx.fillStyle = 'rgba(80, 70, 58, 0.28)';
+          const gap = 36 * u;
+          const dotR = Math.max(1, 2.2 * u);
+          for (let y = gap / 2; y < height; y += gap) {
+            for (let x = gap / 2; x < width; x += gap) {
+              ctx.beginPath();
+              ctx.arc(x, y, dotR, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+        } else if (style.cardTexture === 'grid') {
+          ctx.strokeStyle = 'rgba(90, 82, 72, 0.16)';
+          ctx.lineWidth = Math.max(1, 1.4 * u);
+          const gap = 46 * u;
+          ctx.beginPath();
+          for (let x = gap; x < width; x += gap) { ctx.moveTo(x, 0); ctx.lineTo(x, height); }
+          for (let y = gap; y < height; y += gap) { ctx.moveTo(0, y); ctx.lineTo(width, y); }
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 3. Photo / Multi-Photo Collage Layer
+      const borderSide = style.photoBorder * u;
+      const borderBottom = style.polaroidBottom ? borderSide * 3.2 : borderSide;
+      const baseSeed = targetImg ? targetImg.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 17) : 1337;
+      const isCollage = (style.photoLayoutMode ?? 'single') === 'collage';
+      const frameTransform = isCollage ? defaultTransform : transform;
+
+      let photoDrawW: number;
+      let photoDrawH: number;
+      const isCircle = style.edgeStyle === 'circle';
+      if (isCircle) {
+        const d = Math.min(width, height) * frameTransform.scale;
+        photoDrawW = d;
+        photoDrawH = d;
+      } else if (isCollage) {
+        if (calendarMode === 'daily' && frameTransform.scale >= 0.99) {
+          photoDrawW = width * frameTransform.scale;
+          photoDrawH = height * frameTransform.scale;
+        } else {
+          photoDrawW = width * 0.78 * frameTransform.scale;
+          photoDrawH = height * 0.58 * frameTransform.scale;
+        }
+      } else if (targetImg) {
+        const imgRatio = targetImg.width / targetImg.height;
+        const cardRatio = width / height;
+        if (style.photoFit === 'cover') {
+          if (imgRatio > cardRatio) {
+            photoDrawH = height * frameTransform.scale;
+            photoDrawW = photoDrawH * imgRatio;
+          } else {
+            photoDrawW = width * frameTransform.scale;
+            photoDrawH = photoDrawW / imgRatio;
+          }
+        } else {
+          if (imgRatio > cardRatio) {
+            photoDrawW = width * frameTransform.scale;
+            photoDrawH = photoDrawW / imgRatio;
+          } else {
+            photoDrawH = height * frameTransform.scale;
+            photoDrawW = photoDrawH * imgRatio;
+          }
+        }
+      } else {
+        if (calendarMode === 'daily' && frameTransform.scale >= 0.99) {
+          photoDrawW = width * frameTransform.scale;
+          photoDrawH = height * frameTransform.scale;
+        } else {
+          photoDrawW = width * 0.72 * frameTransform.scale;
+          photoDrawH = photoDrawW * 0.78;
+        }
+      }
+
+      const photoCX = width / 2 + (frameTransform.x / 100) * width;
+      const photoCY = height / 2 + (frameTransform.y / 100) * height;
+      const frameW = isCircle ? photoDrawW : photoDrawW + borderSide * 2;
+      const frameH = isCircle ? photoDrawH : photoDrawH + borderSide + borderBottom;
+
+      if (!options.highQuality) {
+        photoBoundsRef.current = { cx: photoCX, cy: photoCY, w: frameW, h: frameH, rotation: frameTransform.rotation };
+        collageCellBoundsRef.current = [];
+      }
+
+      const isFilm = style.edgeStyle === 'film';
+      const filmPadX = isFilm ? 22 * u : 0;
+      const filmPadY = isFilm ? 56 * u : 0;
+      const totalFrameW = isFilm ? photoDrawW + filmPadX * 2 : frameW;
+      const totalFrameH = isFilm ? photoDrawH + filmPadY * 2 : frameH;
+
+      const buildOuterPath = (x: number, y: number, w: number, h: number) => {
+        if (style.edgeStyle === 'circle') {
+          ctx.beginPath();
+          ctx.arc(x + w / 2, y + h / 2, Math.min(w, h) / 2, 0, Math.PI * 2);
+          ctx.closePath();
+        } else if (style.edgeStyle === 'torn') {
+          createTornEdgePath(ctx, x, y, w, h, 8 * u, 16 * u, baseSeed, false);
+        } else if (style.edgeStyle === 'torn_bottom') {
+          createTornEdgePath(ctx, x, y, w, h, 10 * u, 16 * u, baseSeed, true);
+        } else if (style.edgeStyle === 'stamp') {
+          createStampEdgePath(ctx, x, y, w, h, 9 * u);
+        } else {
+          const r = Math.max(0, style.photoRadius * u);
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(x, y, w, h, r);
+          else ctx.rect(x, y, w, h);
+          ctx.closePath();
+        }
+      };
+
+      ctx.save();
+      ctx.translate(photoCX, photoCY);
+      ctx.rotate((frameTransform.rotation * Math.PI) / 180);
+      ctx.globalAlpha = style.photoOpacity;
+
+      const fx = -totalFrameW / 2;
+      const fy = -totalFrameH / 2;
+
+      if (style.photoShadow > 0) {
+        ctx.save();
+        ctx.shadowColor = `rgba(0,0,0,${style.photoShadow})`;
+        ctx.shadowBlur = style.photoShadowBlur * u;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 10 * u;
+        buildOuterPath(fx, fy, totalFrameW, totalFrameH);
+        ctx.fillStyle = isFilm ? '#161618' : (!isCircle && style.photoBorder > 0 ? style.photoBorderColor : 'rgba(0,0,0,0.01)');
+        ctx.fill();
+        ctx.restore();
+      } else if (isFilm || (!isCircle && style.photoBorder > 0)) {
+        buildOuterPath(fx, fy, totalFrameW, totalFrameH);
+        ctx.fillStyle = isFilm ? '#161618' : style.photoBorderColor;
+        ctx.fill();
+      }
+
+      const imgX = isFilm || isCircle ? -photoDrawW / 2 : -frameW / 2 + borderSide;
+      const imgY = isFilm || isCircle ? -photoDrawH / 2 : -frameH / 2 + borderSide;
+
+      ctx.save();
+      if (isCircle || (!isFilm && style.photoBorder === 0)) {
+        buildOuterPath(imgX, imgY, photoDrawW, photoDrawH);
+      } else {
+        const innerR = Math.max(0, (style.photoRadius - style.photoBorder * 0.4) * u);
+        ctx.beginPath();
+        if (ctx.roundRect && style.edgeStyle === 'normal') {
+          ctx.roundRect(imgX, imgY, photoDrawW, photoDrawH, innerR);
+        } else {
+          ctx.rect(imgX, imgY, photoDrawW, photoDrawH);
+        }
+        ctx.closePath();
+      }
+      ctx.clip();
+
+      const filterObj = PHOTO_FILTERS.find(f => f.id === style.photoFilter);
+      const cssFilter = filterObj && filterObj.css !== 'none' ? filterObj.css : 'none';
+
+      const drawPhotoContents = (targetCtx: CanvasRenderingContext2D, originX: number, originY: number) => {
+        if (isCollage) {
+          const cells = getCollageCells(
+            originX,
+            originY,
+            photoDrawW,
+            photoDrawH,
+            style.collageLayout ?? '2h',
+            (style.collageGap ?? 10) * u
+          );
+          if (!options.highQuality) {
+            collageCellBoundsRef.current = cells.map((cell, idx) => ({
+              index: idx,
+              x: imgX + (cell.x - originX),
+              y: imgY + (cell.y - originY),
+              w: cell.w,
+              h: cell.h,
+            }));
+          }
+          const cellRadius = Math.max(0, style.photoRadius * 0.65 * u);
+          cells.forEach((cell, idx) => {
+            const slotImg = images[idx] || null;
+            targetCtx.save();
+            targetCtx.beginPath();
+            if (targetCtx.roundRect) targetCtx.roundRect(cell.x, cell.y, cell.w, cell.h, cellRadius);
+            else targetCtx.rect(cell.x, cell.y, cell.w, cell.h);
+            targetCtx.clip();
+
+            if (slotImg) {
+              targetCtx.filter = cssFilter;
+              const zoom = Math.max(0.4, slotImg.transform.scale);
+              const imgRatio = slotImg.width / slotImg.height;
+              const cellRatio = cell.w / cell.h;
+              let dw = cell.w;
+              let dh = cell.h;
+              if (imgRatio > cellRatio) {
+                dh = cell.h * zoom;
+                dw = dh * imgRatio;
+              } else {
+                dw = cell.w * zoom;
+                dh = dw / imgRatio;
+              }
+              const ox = (slotImg.transform.x / 100) * cell.w;
+              const oy = (slotImg.transform.y / 100) * cell.h;
+              targetCtx.drawImage(
+                slotImg.img,
+                cell.x + (cell.w - dw) / 2 + ox,
+                cell.y + (cell.h - dh) / 2 + oy,
+                dw,
+                dh
+              );
+              targetCtx.filter = 'none';
+            } else {
+              const grad = targetCtx.createLinearGradient(cell.x, cell.y, cell.x + cell.w, cell.y + cell.h);
+              if (calendarMode === 'daily') {
+                grad.addColorStop(0, '#EBE6DD');
+                grad.addColorStop(1, '#DCD4C8');
+              } else {
+                grad.addColorStop(0, '#D8CFC2');
+                grad.addColorStop(1, '#BFB4A4');
+              }
+              targetCtx.fillStyle = grad;
+              targetCtx.fillRect(cell.x, cell.y, cell.w, cell.h);
+
+              targetCtx.strokeStyle = calendarMode === 'daily' ? 'rgba(60,55,48,0.22)' : 'rgba(255,255,255,0.45)';
+              targetCtx.lineWidth = Math.max(1, 2 * u);
+              targetCtx.setLineDash([8 * u, 6 * u]);
+              targetCtx.strokeRect(cell.x + 8 * u, cell.y + 8 * u, Math.max(4, cell.w - 16 * u), Math.max(4, cell.h - 16 * u));
+              targetCtx.setLineDash([]);
+
+              targetCtx.fillStyle = calendarMode === 'daily' ? 'rgba(60,55,48,0.55)' : 'rgba(255,255,255,0.88)';
+              targetCtx.textAlign = 'center';
+              targetCtx.textBaseline = 'middle';
+              targetCtx.font = `600 ${Math.max(11, Math.round(22 * u))}px system-ui, "PingFang SC", sans-serif`;
+              targetCtx.fillText(`+ 图 ${idx + 1}`, cell.x + cell.w / 2, cell.y + cell.h / 2);
+            }
+            targetCtx.restore();
+          });
+        } else if (targetImg) {
+          targetCtx.filter = cssFilter;
+          if (isCircle) {
+            const imgRatio = targetImg.width / targetImg.height;
+            let dw = photoDrawW;
+            let dh = photoDrawH;
+            if (imgRatio > 1) dw = photoDrawH * imgRatio;
+            else dh = photoDrawW / imgRatio;
+            targetCtx.drawImage(
+              targetImg.img,
+              originX + (photoDrawW - dw) / 2,
+              originY + (photoDrawH - dh) / 2,
+              dw,
+              dh
+            );
+          } else {
+            targetCtx.drawImage(targetImg.img, originX, originY, photoDrawW, photoDrawH);
+          }
+          targetCtx.filter = 'none';
+        } else {
+          const grad = targetCtx.createLinearGradient(originX, originY, originX + photoDrawW, originY + photoDrawH);
+          if (calendarMode === 'daily') {
+            grad.addColorStop(0, '#EBE6DD');
+            grad.addColorStop(1, '#DCD4C8');
+          } else {
+            grad.addColorStop(0, '#D8CFC2');
+            grad.addColorStop(1, '#BFB4A4');
+          }
+          targetCtx.fillStyle = grad;
+          targetCtx.fillRect(originX, originY, photoDrawW, photoDrawH);
+
+          const inset = 28 * u;
+          targetCtx.strokeStyle = calendarMode === 'daily' ? 'rgba(60,55,48,0.2)' : 'rgba(255,255,255,0.42)';
+          targetCtx.lineWidth = Math.max(1, 2.2 * u);
+          targetCtx.setLineDash([12 * u, 9 * u]);
+          targetCtx.strokeRect(
+            originX + inset,
+            originY + inset,
+            Math.max(10, photoDrawW - inset * 2),
+            Math.max(10, photoDrawH - inset * 2)
+          );
+          targetCtx.setLineDash([]);
+
+          const cxCenter = originX + photoDrawW / 2;
+          const cyCenter = originY + photoDrawH / 2 + (calendarMode === 'daily' ? -56 * u : 0);
+          targetCtx.fillStyle = calendarMode === 'daily' ? 'rgba(60,55,48,0.12)' : 'rgba(255,255,255,0.2)';
+          targetCtx.beginPath();
+          targetCtx.arc(cxCenter, cyCenter - 34 * u, 28 * u, 0, Math.PI * 2);
+          targetCtx.fill();
+
+          targetCtx.strokeStyle = calendarMode === 'daily' ? 'rgba(60,55,48,0.6)' : 'rgba(255,255,255,0.9)';
+          targetCtx.lineWidth = Math.max(1.5, 3 * u);
+          targetCtx.lineCap = 'round';
+          targetCtx.beginPath();
+          targetCtx.moveTo(cxCenter - 12 * u, cyCenter - 34 * u);
+          targetCtx.lineTo(cxCenter + 12 * u, cyCenter - 34 * u);
+          targetCtx.moveTo(cxCenter, cyCenter - 46 * u);
+          targetCtx.lineTo(cxCenter, cyCenter - 22 * u);
+          targetCtx.stroke();
+
+          targetCtx.fillStyle = calendarMode === 'daily' ? 'rgba(60,55,48,0.68)' : 'rgba(255,255,255,0.92)';
+          targetCtx.textAlign = 'center';
+          targetCtx.textBaseline = 'middle';
+          targetCtx.font = `600 ${Math.round(28 * u)}px system-ui, "PingFang SC", sans-serif`;
+          targetCtx.fillText('点击上传图片（支持批量）', cxCenter, cyCenter + 18 * u);
+          targetCtx.fillStyle = calendarMode === 'daily' ? 'rgba(60,55,48,0.45)' : 'rgba(255,255,255,0.72)';
+          targetCtx.font = `400 ${Math.round(18 * u)}px system-ui, "PingFang SC", sans-serif`;
+          targetCtx.fillText('上传后可在暂存区随时调整顺序', cxCenter, cyCenter + 54 * u);
+        }
+      };
+
+      drawPhotoContents(ctx, imgX, imgY);
+
+      if (style.photoOverlayOpacity > 0) {
+        ctx.fillStyle = style.photoOverlayColor;
+        ctx.globalAlpha = style.photoOverlayOpacity * style.photoOpacity;
+        ctx.fillRect(imgX, imgY, photoDrawW, photoDrawH);
+        ctx.globalAlpha = style.photoOpacity;
+      }
+      ctx.restore();
+
+      if (isFilm) {
+        const holeW = 24 * u;
+        const holeH = 30 * u;
+        const gap = 46 * u;
+        ctx.fillStyle = style.bgColor;
+        for (let hx = -totalFrameW / 2 + 24 * u; hx + holeW < totalFrameW / 2 - 12 * u; hx += gap) {
+          ctx.beginPath();
+          if (ctx.roundRect) {
+            ctx.roundRect(hx, fy + (filmPadY - holeH) / 2, holeW, holeH, 4 * u);
+            ctx.roundRect(hx, fy + totalFrameH - filmPadY + (filmPadY - holeH) / 2, holeW, holeH, 4 * u);
+          } else {
+            ctx.rect(hx, fy + (filmPadY - holeH) / 2, holeW, holeH);
+            ctx.rect(hx, fy + totalFrameH - filmPadY + (filmPadY - holeH) / 2, holeW, holeH);
+          }
+          ctx.fill();
+        }
+      }
+
+      if (style.tapeStyle !== 'none') {
+        const tapeW = Math.min(200 * u, totalFrameW * 0.3);
+        const tapeH = 44 * u;
+        if (style.tapeStyle === 'top') {
+          drawWashiTapeStrip(ctx, 0, fy + 4 * u, tapeW, tapeH, -2, style.tapeColor, baseSeed + 1);
+        } else if (style.tapeStyle === 'corners') {
+          const cw = Math.min(130 * u, totalFrameW * 0.22);
+          const ch = 34 * u;
+          drawWashiTapeStrip(ctx, fx + 24 * u, fy + 16 * u, cw, ch, -42, style.tapeColor, baseSeed + 2);
+          drawWashiTapeStrip(ctx, fx + totalFrameW - 24 * u, fy + 16 * u, cw, ch, 42, style.tapeColor, baseSeed + 3);
+          drawWashiTapeStrip(ctx, fx + 24 * u, fy + totalFrameH - 16 * u, cw, ch, 42, style.tapeColor, baseSeed + 4);
+          drawWashiTapeStrip(ctx, fx + totalFrameW - 24 * u, fy + totalFrameH - 16 * u, cw, ch, -42, style.tapeColor, baseSeed + 5);
+        } else if (style.tapeStyle === 'diagonal') {
+          const cw = Math.min(150 * u, totalFrameW * 0.24);
+          const ch = 38 * u;
+          drawWashiTapeStrip(ctx, fx + 30 * u, fy + 14 * u, cw, ch, -36, style.tapeColor, baseSeed + 6);
+          drawWashiTapeStrip(ctx, fx + totalFrameW - 30 * u, fy + totalFrameH - 14 * u, cw, ch, -38, style.tapeColor, baseSeed + 7);
+        } else if (style.tapeStyle === 'sides') {
+          drawWashiTapeStrip(ctx, fx - 4 * u, 0, tapeW * 0.72, tapeH * 0.85, 92, style.tapeColor, baseSeed + 8);
+          drawWashiTapeStrip(ctx, fx + totalFrameW + 4 * u, 0, tapeW * 0.72, tapeH * 0.85, 88, style.tapeColor, baseSeed + 9);
+        }
+      }
+
+      if (style.stampStyle === 'paperclip') {
+        drawPaperclip(ctx, fx + totalFrameW * 0.14, fy + 8 * u, 96 * u, style.stampColor);
+      }
+
+      if (options.showGuides && activeDragLayer === 'photo') {
+        ctx.strokeStyle = 'rgba(245, 166, 185, 0.9)';
+        ctx.lineWidth = 2.5 * u;
+        ctx.setLineDash([10 * u, 8 * u]);
+        ctx.strokeRect(fx - 6 * u, fy - 6 * u, totalFrameW + 12 * u, totalFrameH + 12 * u);
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+
+      // 4. Light Leak & Vignette
+      if (style.lightLeak !== 'none') {
+        ctx.save();
+        const leakGrad =
+          style.lightLeak === 'warm'
+            ? ctx.createRadialGradient(width * 0.1, height * 0.08, 0, width * 0.1, height * 0.08, Math.max(width, height) * 0.72)
+            : style.lightLeak === 'crimson'
+              ? ctx.createRadialGradient(width * 0.92, height * 0.15, 0, width * 0.92, height * 0.15, Math.max(width, height) * 0.68)
+              : ctx.createRadialGradient(width * 0.88, height * 0.85, 0, width * 0.88, height * 0.85, Math.max(width, height) * 0.72);
+        if (style.lightLeak === 'warm') {
+          leakGrad.addColorStop(0, 'rgba(255, 145, 77, 0.34)');
+          leakGrad.addColorStop(0.45, 'rgba(255, 198, 128, 0.12)');
+          leakGrad.addColorStop(1, 'rgba(255, 145, 77, 0)');
+        } else if (style.lightLeak === 'crimson') {
+          leakGrad.addColorStop(0, 'rgba(235, 72, 65, 0.32)');
+          leakGrad.addColorStop(0.45, 'rgba(245, 130, 88, 0.11)');
+          leakGrad.addColorStop(1, 'rgba(235, 72, 65, 0)');
+        } else {
+          leakGrad.addColorStop(0, 'rgba(182, 140, 232, 0.28)');
+          leakGrad.addColorStop(0.5, 'rgba(220, 178, 240, 0.1)');
+          leakGrad.addColorStop(1, 'rgba(182, 140, 232, 0)');
+        }
+        ctx.globalCompositeOperation = 'screen';
+        ctx.fillStyle = leakGrad;
+        ctx.fillRect(0, 0, width, height);
+        ctx.restore();
+      }
+
+      if (style.vignette > 0) {
+        ctx.save();
+        const vg = ctx.createRadialGradient(
+          width / 2, height / 2, Math.min(width, height) * 0.3,
+          width / 2, height / 2, Math.max(width, height) * 0.75
+        );
+        vg.addColorStop(0, 'rgba(0,0,0,0)');
+        vg.addColorStop(1, `rgba(0,0,0,${style.vignette})`);
+        ctx.fillStyle = vg;
+        ctx.fillRect(0, 0, width, height);
+        ctx.restore();
+      }
+
+      // 5. Stamps
+      if (style.stampStyle === 'postmark') {
+        drawPostmarkStamp(ctx, photoCX + totalFrameW * 0.32, photoCY + totalFrameH * 0.32, 74 * u, year, month, style.stampColor);
+      } else if (style.stampStyle === 'star') {
+        drawStarSticker(ctx, photoCX - totalFrameW * 0.38, photoCY - totalFrameH * 0.34, 38 * u, style.stampColor);
+        drawStarSticker(ctx, photoCX + totalFrameW * 0.4, photoCY + totalFrameH * 0.26, 25 * u, style.stampColor);
+      } else if (style.stampStyle === 'viewfinder') {
+        drawViewfinderCorners(ctx, width, height, u, style.stampColor);
+      }
+
+      // 6. Calendar Text Layer (Daily Mode OR Monthly Mode)
+      if (!options.highQuality) {
+        dayHitBoxesRef.current = [];
+        if (style.showCalendar === false) {
+          calBoundsRef.current = null;
+        }
+      }
+      if (style.showCalendar !== false) {
+      const calAnchorX = (style.calX / 100) * width;
+      const calAnchorY = (style.calY / 100) * height;
+      const font = style.fontFamily;
+      const hSize = style.headerScale * u;
+      const hSpacing = style.headerLetterSpacing * u;
+      const hLH = style.headerLineHeight;
+      const bSize = style.bodyScale * u;
+      const bSpacing = style.bodyLetterSpacing * u;
+      const bLH = style.bodyLineHeight;
+      const markStyle: HolidayMarkStyle = style.holidayMarkStyle ?? 'handdrawn';
+      const markColor = style.markColor || style.accentColor;
+      const customDates = style.customMarkedDates || [];
+      const excludedDates = style.excludedHolidayDates || [];
+      const getDateMarkInfo = (yNum: number, mNum: number, dNum: number) => {
+        const key = toIsoDateKey(yNum, mNum, dNum);
+        const holidayName = getStatutoryHolidayName(yNum, mNum, dNum);
+        const isHoliday = Boolean(holidayName);
+        const isMarked = (Boolean(style.markHolidays) && isHoliday && !excludedDates.includes(key)) || customDates.includes(key);
+        return { key, isHoliday, isMarked };
+      };
+
+      ctx.save();
+      ctx.textBaseline = 'middle';
+
+      const textOpacity = Math.max(0.05, Math.min(1, style.textOpacity ?? 1));
+      const textSaturation = Math.max(0, Math.min(2, style.textSaturation ?? 1));
+      const textGlassBlur = Math.max(0, Math.min(36, style.textGlassBlur ?? 0));
+
+      const blurredCanvas = textGlassBlur > 0
+        ? createFrostedBlurCanvas(ctx.canvas, textGlassBlur * u)
+        : null;
+
+      activeTextEffectState = {
+        u,
+        accentColor: style.accentColor,
+        textOpacity,
+        textSaturation,
+        textGlassBlur,
+        blurredCanvas,
+      };
+      try {
+
+      let boxLeft = calAnchorX;
+      let boxTop = calAnchorY;
+      let boxW = 0;
+      let boxH = 0;
+
+      if (calendarMode === 'daily') {
+        const dt = new Date(year, month - 1, day);
+        const dow = dt.getDay();
+        const isWk = dow === 0 || dow === 6;
+        const dayStr = style.dailyPreset === 'polaroid_left' ? String(day).padStart(2, '0') : String(day);
+        const weekdayStr =
+          style.lang === 'zh'
+            ? WEEKDAYS_ZH_FULL[dow]
+            : style.lang === 'en_short'
+              ? WEEKDAYS_EN[dow]
+              : WEEKDAYS_EN_FULL[dow];
+        const monthStrDaily =
+          style.lang === 'zh'
+            ? `${month}月`
+            : style.lang === 'en_short'
+              ? MONTHS_EN_SHORT[month - 1]
+              : MONTHS_EN[month - 1];
+        const dateLineStr = style.showYear
+          ? `/${String(month).padStart(2, '0')}/${year}`
+          : `/${String(month).padStart(2, '0')}`;
+
+        if (style.dailyPreset === 'polaroid_left') {
+          // Reference Image 1: Big day number on left + stacked weekday & /MM/YYYY on right
+          const numFont = `400 ${Math.round(108 * hSize)}px ${font}`;
+          const infoFont = `400 ${Math.round(28 * bSize)}px ${font}`;
+          ctx.font = numFont;
+          const numW = measureTrackedText(ctx, dayStr, hSpacing);
+          ctx.font = infoFont;
+          const w1 = measureTrackedText(ctx, weekdayStr, bSpacing);
+          const w2 = measureTrackedText(ctx, dateLineStr, bSpacing);
+          const infoW = Math.max(w1, w2);
+          const gap = 28 * u;
+          const subGap = style.subtitle.trim() ? 30 * bSize : 0;
+
+          boxW = numW + gap + infoW;
+          boxH = Math.max(96 * hSize, 60 * bSize * bLH) + subGap;
+          boxLeft = calAnchorX - boxW / 2;
+          boxTop = calAnchorY - boxH / 2;
+
+          if (style.calBgOpacity > 0) {
+            const px = 28 * u;
+            const py = 20 * u;
+            drawCalendarBackdrop(ctx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity, blurredCanvas, textGlassBlur, u);
+          }
+
+          const contentCY = boxTop + (boxH - subGap) / 2;
+          const dailyMark = getDateMarkInfo(year, month, day);
+          const numCenterX = boxLeft + numW / 2;
+          const markR = 54 * hSize;
+          if (!options.highQuality) {
+            dayHitBoxesRef.current.push({ dateKey: dailyMark.key, day, x: numCenterX, y: contentCY, r: Math.max(markR, 42 * u), isHoliday: dailyMark.isHoliday });
+          }
+          if (dailyMark.isMarked) {
+            drawDateMarker(ctx, numCenterX, contentCY, markR, markStyle, markColor, year * 10000 + month * 100 + day);
+          }
+          ctx.fillStyle = dailyMark.isMarked && markStyle === 'fill'
+            ? (isColorLight(markColor) ? '#141416' : '#FFFFFF')
+            : style.textColor;
+          ctx.font = numFont;
+          drawTrackedText(ctx, dayStr, boxLeft, contentCY, hSpacing, 'left');
+
+          const infoX = boxLeft + numW + gap;
+          const lineDelta = 17 * bSize * bLH;
+          ctx.font = infoFont;
+          ctx.fillStyle = isWk ? style.weekendColor : style.textColor;
+          drawTrackedText(ctx, weekdayStr, infoX, contentCY - lineDelta, bSpacing, 'left');
+          ctx.fillStyle = hexToRgba(style.textColor, 0.85);
+          drawTrackedText(ctx, dateLineStr, infoX, contentCY + lineDelta, bSpacing, 'left');
+
+          if (style.subtitle.trim()) {
+            ctx.fillStyle = hexToRgba(style.textColor, 0.65);
+            ctx.font = `400 ${Math.round(20 * bSize)}px ${font}`;
+            drawTrackedText(ctx, style.subtitle.trim(), boxLeft, boxTop + boxH - 10 * bSize, bSpacing * 0.6, 'left');
+          }
+        } else {
+          // Reference Image 2: SATURDAY   7   MARCH
+          // Visually center day number both horizontally (equal ink gap to weekday left & month right) and vertically by glyph ink bounds.
+          const numFont = `700 ${Math.round(78 * hSize)}px ${font}`;
+          const sideFont = `400 ${Math.round(28 * bSize)}px ${font}`;
+          const rightText = monthStrDaily;
+
+          ctx.font = numFont;
+          const numBox = measureTrackedInkBox(ctx, dayStr, hSpacing);
+          ctx.font = sideFont;
+          const leftBox = measureTrackedInkBox(ctx, weekdayStr, bSpacing);
+          const rightBox = measureTrackedInkBox(ctx, rightText, bSpacing);
+          const gap = 30 * u;
+          const subGap = style.subtitle.trim() ? 32 * bSize : 0;
+
+          const numStartX = calAnchorX - (numBox.inkLeft + numBox.inkRight) / 2;
+          const numInkLeftX = calAnchorX - numBox.inkWidth / 2;
+          const numInkRightX = calAnchorX + numBox.inkWidth / 2;
+
+          const leftStartX = numInkLeftX - gap - leftBox.inkRight;
+          const rightStartX = numInkRightX + gap - rightBox.inkLeft;
+
+          const leftEdge = leftStartX + leftBox.inkLeft;
+          const rightEdge = rightStartX + rightBox.inkRight;
+          boxW = rightEdge - leftEdge;
+          const numVisualH = numBox.inkAscent + numBox.inkDescent;
+          const sideVisualH = Math.max(leftBox.inkAscent + leftBox.inkDescent, rightBox.inkAscent + rightBox.inkDescent);
+          boxH = Math.max(numVisualH + 20 * u, sideVisualH + 20 * u, 68 * hSize, 38 * bSize) + subGap;
+          boxLeft = leftEdge;
+          boxTop = calAnchorY - boxH / 2;
+
+          if (style.calBgOpacity > 0) {
+            const px = 30 * u;
+            const py = 18 * u;
+            drawCalendarBackdrop(ctx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity, blurredCanvas, textGlassBlur, u);
+          }
+
+          const contentCY = boxTop + (boxH - subGap) / 2;
+          const dailyMark = getDateMarkInfo(year, month, day);
+          const markR = 42 * hSize;
+          if (!options.highQuality) {
+            dayHitBoxesRef.current.push({ dateKey: dailyMark.key, day, x: calAnchorX, y: contentCY, r: Math.max(markR, 36 * u), isHoliday: dailyMark.isHoliday });
+          }
+
+          const leftY = contentCY + (leftBox.inkAscent - leftBox.inkDescent) / 2;
+          const numY = contentCY + (numBox.inkAscent - numBox.inkDescent) / 2;
+          const rightY = contentCY + (rightBox.inkAscent - rightBox.inkDescent) / 2;
+
+          ctx.font = sideFont;
+          ctx.fillStyle = isWk ? style.weekendColor : style.textColor;
+          drawTrackedText(ctx, weekdayStr, leftStartX, leftY, bSpacing, 'left');
+
+          if (dailyMark.isMarked) {
+            drawDateMarker(ctx, calAnchorX, contentCY, markR, markStyle, markColor, year * 10000 + month * 100 + day);
+          }
+          ctx.font = numFont;
+          ctx.fillStyle = dailyMark.isMarked && markStyle === 'fill'
+            ? (isColorLight(markColor) ? '#141416' : '#FFFFFF')
+            : style.accentColor;
+          drawTrackedText(ctx, dayStr, numStartX, numY, hSpacing, 'left');
+
+          ctx.font = sideFont;
+          ctx.fillStyle = style.textColor;
+          drawTrackedText(ctx, rightText, rightStartX, rightY, bSpacing, 'left');
+
+          if (style.subtitle.trim()) {
+            ctx.fillStyle = hexToRgba(style.textColor, 0.65);
+            ctx.font = `400 ${Math.round(19 * bSize)}px ${font}`;
+            drawTrackedText(ctx, style.subtitle.trim(), boxLeft + boxW / 2, boxTop + boxH - 8 * bSize, bSpacing * 0.6, 'center');
+          }
+        }
+      } else {
+        // --- MONTHLY MODE (Independent Title & Body Size, Letter Spacing, Line Height) ---
+        const { rows, daysInMonth } = getCalendarMatrix(year, month, style.weekStartsMonday);
+        const weekdayLabelsRaw =
+          style.lang === 'zh' ? WEEKDAYS_ZH : style.lang === 'en_short' ? WEEKDAYS_EN_SHORT : WEEKDAYS_EN;
+        const weekdayLabels = style.weekStartsMonday
+          ? [...weekdayLabelsRaw.slice(1), weekdayLabelsRaw[0]]
+          : weekdayLabelsRaw;
+
+        const monthText =
+          style.lang === 'zh'
+            ? `${month}月`
+            : style.lang === 'en_short'
+              ? MONTHS_EN_SHORT[month - 1]
+              : MONTHS_EN[month - 1];
+        const monthNumStr = String(month).padStart(2, '0');
+
+        const spreadFactor = 1 + Math.max(-0.15, Math.min(0.4, style.bodyLetterSpacing * 0.025));
+
+        if (style.layout === 'strip') {
+          boxW = Math.min(width * 0.92, 860 * bSize * spreadFactor);
+          const headerH = 44 * hSize * hLH;
+          const daysH = 38 * bSize * bLH;
+          const subH = style.subtitle.trim() ? 30 * bSize : 0;
+          boxH = headerH + daysH + subH;
+          boxLeft = calAnchorX - boxW / 2;
+          boxTop = calAnchorY - boxH / 2;
+
+          if (style.calBgOpacity > 0) {
+            const px = 28 * u;
+            const py = 22 * u;
+            drawCalendarBackdrop(ctx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity, blurredCanvas, textGlassBlur, u);
+          }
+
+          const tx = style.align === 'left' ? boxLeft : style.align === 'right' ? boxLeft + boxW : calAnchorX;
+          const headerY = boxTop + 20 * hSize * hLH;
+          ctx.fillStyle = style.textColor;
+          const headerStr = style.showYear
+            ? `${style.lang === 'num_en' ? `${monthNumStr} · ${MONTHS_EN[month - 1]}` : monthText}  ${year}`
+            : style.lang === 'num_en' ? `${monthNumStr} · ${MONTHS_EN[month - 1]}` : monthText;
+          ctx.font = `600 ${Math.round(28 * hSize)}px ${font}`;
+          drawTrackedText(ctx, headerStr, tx, headerY, hSpacing, style.align);
+
+          if (style.showDivider) {
+            ctx.strokeStyle = hexToRgba(style.textColor, 0.25);
+            ctx.lineWidth = Math.max(1, 1.5 * u);
+            ctx.beginPath();
+            ctx.moveTo(boxLeft, boxTop + headerH);
+            ctx.lineTo(boxLeft + boxW, boxTop + headerH);
+            ctx.stroke();
+          }
+
+          const stepX = boxW / daysInMonth;
+          const dayY = boxTop + headerH + daysH * 0.56;
+          const stripMarkR = Math.min(stepX * 0.46, 14 * bSize);
+          for (let d = 1; d <= daysInMonth; d++) {
+            const dx = boxLeft + stepX * (d - 0.5);
+            const wk = isWeekendDay(year, month, d);
+            const info = getDateMarkInfo(year, month, d);
+            if (!options.highQuality) {
+              dayHitBoxesRef.current.push({ dateKey: info.key, day: d, x: dx, y: dayY, r: Math.max(stripMarkR * 1.15, 14 * u), isHoliday: info.isHoliday });
+            }
+            if (info.isMarked) {
+              drawDateMarker(ctx, dx, dayY, stripMarkR, markStyle, markColor, year * 10000 + month * 100 + d);
+            }
+            ctx.fillStyle = info.isMarked && markStyle === 'fill'
+              ? (isColorLight(markColor) ? '#141416' : '#FFFFFF')
+              : style.highlightWeekend && wk
+                ? style.weekendColor
+                : style.textColor;
+            ctx.font = `${(wk && style.highlightWeekend) || info.isMarked ? '700' : '500'} ${Math.round(16 * bSize)}px ${font}`;
+            drawTrackedText(ctx, String(d), dx, dayY, bSpacing * 0.4, 'center');
+          }
+          if (style.subtitle.trim()) {
+            ctx.fillStyle = hexToRgba(style.textColor, 0.65);
+            ctx.font = `400 ${Math.round(16 * bSize)}px ${font}`;
+            drawTrackedText(ctx, style.subtitle.trim(), tx, boxTop + boxH - 10 * bSize, bSpacing * 0.4, style.align);
+          }
+        } else if (style.layout === 'split') {
+          boxW = Math.min(width * 0.9, 760 * bSize * spreadFactor);
+          const numRows = rows.length + (style.showWeekdays ? 1 : 0);
+          boxH = Math.max(150 * hSize * hLH, numRows * 32 * bSize * bLH + 22 * bSize);
+          boxLeft = calAnchorX - boxW / 2;
+          boxTop = calAnchorY - boxH / 2;
+
+          if (style.calBgOpacity > 0) {
+            const px = 28 * u;
+            const py = 22 * u;
+            drawCalendarBackdrop(ctx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity, blurredCanvas, textGlassBlur, u);
+          }
+
+          const leftW = boxW * 0.3;
+          const rightLeft = boxLeft + boxW * 0.36;
+          const rightW = boxW * 0.64;
+
+          ctx.fillStyle = style.accentColor;
+          ctx.font = `700 ${Math.round(86 * hSize)}px ${font}`;
+          drawTrackedText(ctx, monthNumStr, boxLeft, calAnchorY - 14 * hSize * hLH, hSpacing, 'left');
+
+          ctx.fillStyle = style.textColor;
+          ctx.font = `600 ${Math.round(20 * hSize)}px ${font}`;
+          drawTrackedText(ctx, style.lang === 'zh' ? `${month}月` : MONTHS_EN_SHORT[month - 1], boxLeft + 4 * u, calAnchorY + 30 * hSize * hLH, hSpacing * 0.6, 'left');
+          if (style.showYear) {
+            ctx.fillStyle = hexToRgba(style.textColor, 0.58);
+            ctx.font = `400 ${Math.round(16 * hSize)}px ${font}`;
+            drawTrackedText(ctx, String(year), boxLeft + 4 * u, calAnchorY + 52 * hSize * hLH, hSpacing * 0.4, 'left');
+          }
+
+          if (style.showDivider) {
+            ctx.strokeStyle = hexToRgba(style.textColor, 0.22);
+            ctx.lineWidth = Math.max(1, 1.5 * u);
+            ctx.beginPath();
+            ctx.moveTo(boxLeft + leftW + 12 * u, boxTop + 12 * u);
+            ctx.lineTo(boxLeft + leftW + 12 * u, boxTop + boxH - 12 * u);
+            ctx.stroke();
+          }
+
+          const colW = rightW / 7;
+          const rowH = 32 * bSize * bLH;
+          let gy = boxTop + 18 * bSize;
+          if (style.showWeekdays) {
+            for (let c = 0; c < 7; c++) {
+              const wk = isWeekendCol(c, style.weekStartsMonday);
+              ctx.fillStyle = style.highlightWeekend && wk ? style.weekendColor : hexToRgba(style.textColor, 0.55);
+              ctx.font = `600 ${Math.round(13 * bSize)}px ${font}`;
+              drawTrackedText(ctx, weekdayLabels[c], rightLeft + colW * (c + 0.5), gy, bSpacing * 0.4, 'center');
+            }
+            gy += rowH * 0.9;
+          }
+          const splitMarkR = Math.min(colW * 0.34, rowH * 0.44, 15.5 * bSize);
+          rows.forEach((row) => {
+            row.forEach((d, c) => {
+              if (!d) return;
+              const cx = rightLeft + colW * (c + 0.5);
+              const wk = isWeekendCol(c, style.weekStartsMonday);
+              const info = getDateMarkInfo(year, month, d);
+              if (!options.highQuality) {
+                dayHitBoxesRef.current.push({ dateKey: info.key, day: d, x: cx, y: gy, r: Math.max(splitMarkR * 1.15, 16 * u), isHoliday: info.isHoliday });
+              }
+              if (info.isMarked) {
+                drawDateMarker(ctx, cx, gy, splitMarkR, markStyle, markColor, year * 10000 + month * 100 + d);
+              }
+              ctx.fillStyle = info.isMarked && markStyle === 'fill'
+                ? (isColorLight(markColor) ? '#141416' : '#FFFFFF')
+                : style.highlightWeekend && wk
+                  ? style.weekendColor
+                  : style.textColor;
+              ctx.font = `${(wk && style.highlightWeekend) || info.isMarked ? '600' : '400'} ${Math.round(17 * bSize)}px ${font}`;
+              drawTrackedText(ctx, String(d), cx, gy, bSpacing * 0.4, 'center');
+            });
+            gy += rowH;
+          });
+        } else {
+          // Editorial / Classic / Boxed / Minimal
+          boxW = Math.min(width * 0.88, (style.layout === 'boxed' ? 680 : 620) * bSize * spreadFactor);
+          const headerH = style.layout === 'editorial' ? 68 * hSize * hLH : 48 * hSize * hLH;
+          const dividerH = style.showDivider ? 22 * u : 10 * u;
+          const weekdayH = style.showWeekdays ? 28 * bSize * Math.max(1, bLH * 0.78) : 0;
+          const rowH = 32 * bSize * bLH;
+          const subH = style.subtitle.trim() ? 30 * bSize : 0;
+          boxH = headerH + dividerH + weekdayH + rows.length * rowH + subH;
+          boxLeft = calAnchorX - boxW / 2;
+          boxTop = calAnchorY - boxH / 2;
+
+          if (style.calBgOpacity > 0) {
+            const px = 28 * u;
+            const py = 22 * u;
+            drawCalendarBackdrop(ctx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity, blurredCanvas, textGlassBlur, u);
+          }
+
+          let cursorY = boxTop;
+          const tx = style.align === 'left' ? boxLeft : style.align === 'right' ? boxLeft + boxW : calAnchorX;
+
+          if (style.layout === 'editorial') {
+            ctx.fillStyle = style.textColor;
+            ctx.font = `700 ${Math.round(64 * hSize)}px ${font}`;
+            drawTrackedText(ctx, monthNumStr, boxLeft, cursorY + headerH * 0.5, hSpacing, 'left');
+
+            ctx.font = `600 ${Math.round(28 * hSize)}px ${font}`;
+            drawTrackedText(
+              ctx,
+              style.lang === 'zh' ? `${month}月` : MONTHS_EN[month - 1],
+              boxLeft + boxW,
+              cursorY + headerH * (style.showYear ? 0.34 : 0.5),
+              hSpacing * 0.8,
+              'right'
+            );
+
+            if (style.showYear) {
+              ctx.fillStyle = hexToRgba(style.textColor, 0.58);
+              ctx.font = `400 ${Math.round(18 * hSize)}px ${font}`;
+              drawTrackedText(ctx, String(year), boxLeft + boxW, cursorY + headerH * 0.72, hSpacing * 0.6, 'right');
+            }
+            cursorY += headerH;
+          } else {
+            ctx.fillStyle = style.textColor;
+            const titleLine = style.lang === 'num_en' ? `${monthNumStr} · ${MONTHS_EN[month - 1]}` : monthText;
+            ctx.font = `700 ${Math.round(36 * hSize)}px ${font}`;
+            drawTrackedText(ctx, style.showYear ? `${titleLine}  ${year}` : titleLine, tx, cursorY + headerH * 0.5, hSpacing, style.align);
+            cursorY += headerH;
+          }
+
+          if (style.showDivider) {
+            ctx.strokeStyle = hexToRgba(style.textColor, 0.25);
+            ctx.lineWidth = Math.max(1, 1.5 * u);
+            ctx.beginPath();
+            ctx.moveTo(boxLeft, cursorY + 6 * u);
+            ctx.lineTo(boxLeft + boxW, cursorY + 6 * u);
+            ctx.stroke();
+            cursorY += dividerH;
+          } else {
+            cursorY += dividerH;
+          }
+
+          const colW = boxW / 7;
+          if (style.showWeekdays) {
+            for (let c = 0; c < 7; c++) {
+              const wk = isWeekendCol(c, style.weekStartsMonday);
+              ctx.fillStyle = style.highlightWeekend && wk ? style.weekendColor : hexToRgba(style.textColor, 0.6);
+              ctx.font = `600 ${Math.round(14 * bSize)}px ${font}`;
+              drawTrackedText(ctx, weekdayLabels[c], boxLeft + colW * (c + 0.5), cursorY + weekdayH * 0.4, bSpacing * 0.4, 'center');
+            }
+            cursorY += weekdayH;
+          }
+
+          if (style.layout === 'boxed') {
+            ctx.strokeStyle = hexToRgba(style.textColor, 0.18);
+            ctx.lineWidth = Math.max(1, 1.2 * u);
+            const gridTop = cursorY - rowH * 0.08;
+            const gridH = rows.length * rowH;
+            ctx.strokeRect(boxLeft, gridTop, boxW, gridH);
+            for (let c = 1; c < 7; c++) {
+              ctx.beginPath(); ctx.moveTo(boxLeft + c * colW, gridTop); ctx.lineTo(boxLeft + c * colW, gridTop + gridH); ctx.stroke();
+            }
+            for (let r = 1; r < rows.length; r++) {
+              ctx.beginPath(); ctx.moveTo(boxLeft, gridTop + r * rowH); ctx.lineTo(boxLeft + boxW, gridTop + r * rowH); ctx.stroke();
+            }
+          }
+
+          const cellMarkR = Math.min(colW * 0.34, rowH * 0.44, 17 * bSize);
+          rows.forEach((row) => {
+            row.forEach((d, c) => {
+              if (!d) return;
+              const cx = boxLeft + colW * (c + 0.5);
+              const cy = cursorY + rowH * 0.42;
+              const wk = isWeekendCol(c, style.weekStartsMonday);
+              const info = getDateMarkInfo(year, month, d);
+              if (!options.highQuality) {
+                dayHitBoxesRef.current.push({ dateKey: info.key, day: d, x: cx, y: cy, r: Math.max(cellMarkR * 1.15, 18 * u), isHoliday: info.isHoliday });
+              }
+              if (info.isMarked) {
+                drawDateMarker(ctx, cx, cy, cellMarkR, markStyle, markColor, year * 10000 + month * 100 + d);
+              }
+              ctx.fillStyle = info.isMarked && markStyle === 'fill'
+                ? (isColorLight(markColor) ? '#141416' : '#FFFFFF')
+                : style.highlightWeekend && wk
+                  ? style.weekendColor
+                  : style.textColor;
+              ctx.font = `${(wk && style.highlightWeekend) || info.isMarked ? '600' : '400'} ${Math.round(21 * bSize)}px ${font}`;
+              drawTrackedText(ctx, String(d), cx, cy, bSpacing * 0.4, 'center');
+            });
+            cursorY += rowH;
+          });
+
+          if (style.subtitle.trim()) {
+            ctx.fillStyle = hexToRgba(style.textColor, 0.65);
+            ctx.font = `400 ${Math.round(16 * bSize)}px ${font}`;
+            drawTrackedText(ctx, style.subtitle.trim(), tx, cursorY + 12 * bSize, bSpacing * 0.4, style.align);
+          }
+        }
+      }
+
+      if (!options.highQuality) {
+        calBoundsRef.current = { x: boxLeft, y: boxTop, w: boxW, h: boxH };
+      }
+
+      if (options.showGuides && activeDragLayer === 'calendar') {
+        ctx.strokeStyle = 'rgba(130, 180, 255, 0.9)';
+        ctx.lineWidth = 2.5 * u;
+        ctx.setLineDash([10 * u, 8 * u]);
+        ctx.strokeRect(boxLeft - 10 * u, boxTop - 10 * u, boxW + 20 * u, boxH + 20 * u);
+        ctx.setLineDash([]);
+      }
+      } finally {
+        activeTextEffectState = null;
+      }
+      ctx.restore();
+      }
+
+      // 7. Global Grain
+      if (style.grain > 0) {
+        ctx.save();
+        ctx.globalAlpha = style.grain;
+        const pat = ctx.createPattern(noiseCanvas, 'repeat');
+        if (pat) {
+          ctx.fillStyle = pat;
+          ctx.fillRect(0, 0, width, height);
+        }
+        ctx.restore();
+      }
+
+      // 8. Card-level ASCII Effect (referenced from ascii.capypola.cn)
+      const effectiveAscii: AsciiCardSettings = {
+        ...DEFAULT_ASCII_CARD_SETTINGS,
+        ...(style.asciiCard || {}),
+      };
+      if (effectiveAscii.enabled) {
+        applyAsciiCardEffect(ctx, width, height, effectiveAscii);
+      }
+
+      ctx.restore();
+    },
+    [style, calendarMode, noiseCanvas, activeDragLayer, images, defaultTransform]
+  );
+
+  // Live preview render
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    canvas.width = previewDims.w;
+    canvas.height = previewDims.h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    renderCalendarToCtx(
+      ctx,
+      previewDims.w,
+      previewDims.h,
+      activeImage,
+      currentYear,
+      currentMonth,
+      currentDay,
+      currentTransform,
+      { highQuality: false, showGuides: true }
+    );
+  }, [previewDims, activeImage, currentYear, currentMonth, currentDay, currentTransform, renderCalendarToCtx, fontsVersion]);
+
+  // --- DRAG INTERACTION ---
+  const toPreviewCoords = (clientX: number, clientY: number) => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return null;
+    return {
+      x: ((clientX - rect.left) / rect.width) * previewDims.w,
+      y: ((clientY - rect.top) / rect.height) * previewDims.h,
+    };
+  };
+
+  const hitTestCalendar = (px: number, py: number) => {
+    const b = calBoundsRef.current;
+    if (!b) return false;
+    return px >= b.x - 20 && px <= b.x + b.w + 20 && py >= b.y - 20 && py <= b.y + b.h + 20;
+  };
+
+  const hitTestPhoto = (px: number, py: number) => {
+    const b = photoBoundsRef.current;
+    if (!b) return false;
+    const rad = (-b.rotation * Math.PI) / 180;
+    const dx = px - b.cx;
+    const dy = py - b.cy;
+    const rx = dx * Math.cos(rad) - dy * Math.sin(rad);
+    const ry = dx * Math.sin(rad) + dy * Math.cos(rad);
+    return Math.abs(rx) <= b.w / 2 && Math.abs(ry) <= b.h / 2;
+  };
+
+  const hitTestCollageCell = (px: number, py: number): number | null => {
+    const b = photoBoundsRef.current;
+    if (!b || collageCellBoundsRef.current.length === 0) return null;
+    const rad = (-b.rotation * Math.PI) / 180;
+    const dx = px - b.cx;
+    const dy = py - b.cy;
+    const rx = dx * Math.cos(rad) - dy * Math.sin(rad);
+    const ry = dx * Math.sin(rad) + dy * Math.cos(rad);
+    for (const cell of collageCellBoundsRef.current) {
+      if (rx >= cell.x && rx <= cell.x + cell.w && ry >= cell.y && ry <= cell.y + cell.h) {
+        return cell.index;
+      }
+    }
+    return null;
+  };
+
+  const hitTestDay = (px: number, py: number) => {
+    for (let i = dayHitBoxesRef.current.length - 1; i >= 0; i--) {
+      const box = dayHitBoxesRef.current[i];
+      if (Math.hypot(px - box.x, py - box.y) <= box.r) {
+        return box;
+      }
+    }
+    return null;
+  };
+
+  const toggleDateMark = (box: { dateKey: string; day: number; isHoliday: boolean }) => {
+    const key = box.dateKey;
+    const customList = style.customMarkedDates || [];
+    const excludedList = style.excludedHolidayDates || [];
+
+    if (style.markHolidays && box.isHoliday) {
+      if (excludedList.includes(key)) {
+        updateStyle('excludedHolidayDates', excludedList.filter(k => k !== key));
+        showToast(`已恢复标记：${key}`);
+      } else {
+        updateStyle('excludedHolidayDates', [...excludedList, key]);
+        showToast(`已取消节假日标记：${key}`);
+      }
+      return;
+    }
+
+    if (customList.includes(key)) {
+      updateStyle('customMarkedDates', customList.filter(k => k !== key));
+      showToast(`已取消特殊日期：${key}`);
+    } else {
+      updateStyle('customMarkedDates', [...customList, key]);
+      showToast(`已标记特殊日期：${key}`);
+    }
+  };
+
+  const startDrag = (clientX: number, clientY: number) => {
+    const p = toPreviewCoords(clientX, clientY);
+    if (!p) return;
+    let chosen: 'photo' | 'calendar' = 'photo';
+    if (dragTarget === 'photo') chosen = 'photo';
+    else if (dragTarget === 'calendar') chosen = 'calendar';
+    else if (hitTestCalendar(p.x, p.y)) chosen = 'calendar';
+    else if (hitTestPhoto(p.x, p.y)) chosen = 'photo';
+
+    let startPX = currentTransform.x;
+    let startPY = currentTransform.y;
+    dragPhotoIdRef.current = activeImageId;
+
+    if (chosen === 'photo' && (style.photoLayoutMode ?? 'single') === 'collage') {
+      const cellIdx = hitTestCollageCell(p.x, p.y);
+      if (cellIdx !== null && images[cellIdx]) {
+        const slotImg = images[cellIdx];
+        dragPhotoIdRef.current = slotImg.id;
+        setActiveImageId(slotImg.id);
+        startPX = slotImg.transform.x;
+        startPY = slotImg.transform.y;
+      }
+    }
+
+    dragMovedRef.current = false;
+    setActiveDragLayer(chosen);
+    dragStartRef.current = {
+      x: clientX,
+      y: clientY,
+      startPhotoX: startPX,
+      startPhotoY: startPY,
+      startCalX: style.calX,
+      startCalY: style.calY,
+    };
+  };
+
+  const moveDrag = (clientX: number, clientY: number) => {
+    const wrapRect = canvasWrapRef.current?.getBoundingClientRect();
+    if (wrapRect) {
+      const nearCorner =
+        clientX >= wrapRect.right - 220 &&
+        clientX <= wrapRect.right + 16 &&
+        clientY >= wrapRect.bottom - 96 &&
+        clientY <= wrapRect.bottom + 16;
+      if (nearCorner !== isNearCornerActions) setIsNearCornerActions(nearCorner);
+    }
+    if (!activeDragLayer) {
+      const p = toPreviewCoords(clientX, clientY);
+      const hit = p ? hitTestDay(p.x, p.y) : null;
+      const nextKey = hit ? hit.dateKey : null;
+      if (nextKey !== hoveredDay) setHoveredDay(nextKey);
+      let nextClickablePhoto = false;
+      if (p && !hit) {
+        if ((style.photoLayoutMode ?? 'single') === 'collage') {
+          const cellIdx = hitTestCollageCell(p.x, p.y);
+          nextClickablePhoto = cellIdx !== null && !images[cellIdx];
+        } else if (images.length === 0) {
+          nextClickablePhoto = hitTestPhoto(p.x, p.y);
+        }
+      }
+      if (nextClickablePhoto !== hoveredPhoto) setHoveredPhoto(nextClickablePhoto);
+      return;
+    }
+    const dist = Math.hypot(clientX - dragStartRef.current.x, clientY - dragStartRef.current.y);
+    if (!dragMovedRef.current && dist < 5) return;
+    dragMovedRef.current = true;
+
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const dxPct = ((clientX - dragStartRef.current.x) / rect.width) * 100;
+    const dyPct = ((clientY - dragStartRef.current.y) / rect.height) * 100;
+
+    if (activeDragLayer === 'photo') {
+      const nx = Math.max(-80, Math.min(80, dragStartRef.current.startPhotoX + dxPct));
+      const ny = Math.max(-80, Math.min(80, dragStartRef.current.startPhotoY + dyPct));
+      if ((style.photoLayoutMode ?? 'single') === 'collage' && dragPhotoIdRef.current) {
+        const targetId = dragPhotoIdRef.current;
+        setImages(prev => prev.map(item =>
+          item.id === targetId ? { ...item, transform: { ...item.transform, x: nx, y: ny } } : item
+        ));
+      } else {
+        updateCurrentTransform({ x: nx, y: ny });
+      }
+    } else {
+      setStyle(prev => ({
+        ...prev,
+        calX: Math.max(5, Math.min(95, dragStartRef.current.startCalX + dxPct)),
+        calY: Math.max(5, Math.min(95, dragStartRef.current.startCalY + dyPct)),
+      }));
+    }
+  };
+
+  const endDrag = (clientX?: number, clientY?: number) => {
+    const wasClick = activeDragLayer !== null && !dragMovedRef.current;
+    setActiveDragLayer(null);
+    if (wasClick && typeof clientX === 'number' && typeof clientY === 'number') {
+      const p = toPreviewCoords(clientX, clientY);
+      if (p) {
+        const hit = hitTestDay(p.x, p.y);
+        if (hit) {
+          toggleDateMark(hit);
+          return;
+        }
+        if ((style.photoLayoutMode ?? 'single') === 'collage') {
+          const cellIdx = hitTestCollageCell(p.x, p.y);
+          if (cellIdx !== null) {
+            if (images[cellIdx]) {
+              setActiveImageId(images[cellIdx].id);
+            } else {
+              fileInputRef.current?.click();
+            }
+            return;
+          }
+        } else if (images.length === 0 && hitTestPhoto(p.x, p.y)) {
+          fileInputRef.current?.click();
+        }
+      }
+    }
+  };
+
+  // Restrict wheel photo zoom strictly to 'photo' (调整图片) mode; disable photo wheel zoom in 'auto' (智能拖动) mode
+  const handleCanvasWheel = (e: React.WheelEvent) => {
+    if (dragTarget === 'photo') {
+      e.preventDefault();
+      const delta = -e.deltaY * 0.0008;
+      updateCurrentTransform({ scale: Math.max(0.15, Math.min(2.5, Number((currentTransform.scale + delta).toFixed(2)))) });
+    } else if (dragTarget === 'calendar') {
+      e.preventDefault();
+      const delta = -e.deltaY * 0.0008;
+      setStyle(prev => ({
+        ...prev,
+        headerScale: Math.max(0.5, Math.min(2.0, Number((prev.headerScale + delta).toFixed(2)))),
+        bodyScale: Math.max(0.5, Math.min(2.0, Number((prev.bodyScale + delta).toFixed(2)))),
+      }));
+    }
+  };
+
+  // --- EXPORT & VAULT HELPERS ---
+  const renderCardBlob = async (
+    targetImg: CalendarImageItem | null,
+    year: number,
+    month: number,
+    day: number,
+    transform: PhotoTransform,
+    overrideFormat?: 'image/jpeg' | 'image/png'
+  ): Promise<{ blob: Blob; thumbDataUrl: string } | null> => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvasSize.w;
+    canvas.height = canvasSize.h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    renderCalendarToCtx(ctx, canvasSize.w, canvasSize.h, targetImg, year, month, day, transform, {
+      highQuality: true,
+      showGuides: false,
+    });
+
+    // Generate compact thumbnail for vault grid
+    const thumbW = 280;
+    const thumbH = Math.round((thumbW * canvasSize.h) / canvasSize.w);
+    const thumbCanvas = document.createElement('canvas');
+    thumbCanvas.width = thumbW;
+    thumbCanvas.height = thumbH;
+    const tCtx = thumbCanvas.getContext('2d');
+    if (tCtx) {
+      tCtx.drawImage(canvas, 0, 0, thumbW, thumbH);
+    }
+    const thumbDataUrl = thumbCanvas.toDataURL('image/jpeg', 0.72);
+
+    const mime: 'image/jpeg' | 'image/png' =
+      overrideFormat ?? (exportFormat === 'image/jpeg' ? 'image/jpeg' : 'image/png');
+    const blob = await new Promise<Blob | null>(resolve =>
+      canvas.toBlob(resolve, mime, mime === 'image/jpeg' ? 0.95 : undefined)
+    );
+    if (!blob) return null;
+    return { blob, thumbDataUrl };
+  };
+
+  const sideSuffix = activeSide === 'back' ? '-背面' : '';
+
+  const sortVaultItemsChronologically = (list: VaultItem[]) =>
+    [...list].sort((a, b) => {
+      if (a.year !== b.year) return a.year - b.year;
+      if (a.month !== b.month) return a.month - b.month;
+      const ad = a.day ?? 0;
+      const bd = b.day ?? 0;
+      if (ad !== bd) return ad - bd;
+      return a.dateKey.localeCompare(b.dateKey);
+    });
+
+  const handleSaveCurrentToVault = async () => {
+    setIsProcessing(true);
+    setExportProgress('缓存中...');
+    try {
+      const saveMime: 'image/jpeg' | 'image/png' =
+        exportFormat === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+      const rendered = await renderCardBlob(activeImage, currentYear, currentMonth, currentDay, currentTransform, saveMime);
+      if (rendered) {
+        const ext = saveMime === 'image/png' ? 'png' : 'jpg';
+        const dateKey = `${formatDateKey(calendarMode, currentYear, currentMonth, currentDay)}${sideSuffix}`;
+        const item: VaultItem = {
+          id: `${calendarMode}_${dateKey}`,
+          kind: calendarMode,
+          year: currentYear,
+          month: currentMonth,
+          day: calendarMode === 'daily' ? currentDay : undefined,
+          dateKey,
+          ext,
+          width: canvasSize.w,
+          height: canvasSize.h,
+          createdAt: Date.now(),
+          blob: rendered.blob,
+          thumbDataUrl: rendered.thumbDataUrl,
+        };
+        await saveVaultItem(item);
+        const refreshed = await getAllVaultItems();
+        setVaultItems(refreshed);
+        showToast(`已存入${calendarMode === 'daily' ? '日历' : '月历'}仓库：${dateKey}`);
+      }
+    } finally {
+      setIsProcessing(false);
+      setExportProgress('');
+    }
+  };
+
+  const handleBatchSaveToVault = async () => {
+    if (images.length === 0) return;
+    setIsProcessing(true);
+    try {
+      const saveMime: 'image/jpeg' | 'image/png' =
+        exportFormat === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+      const ext = saveMime === 'image/png' ? 'png' : 'jpg';
+      for (let i = 0; i < images.length; i++) {
+        const imgItem = images[i];
+        setExportProgress(`存入 ${i + 1}/${images.length}`);
+        const rendered = await renderCardBlob(imgItem, imgItem.year, imgItem.month, imgItem.day, imgItem.transform, saveMime);
+        if (rendered) {
+          const dateKey = `${formatDateKey(calendarMode, imgItem.year, imgItem.month, imgItem.day)}${sideSuffix}`;
+          await saveVaultItem({
+            id: `${calendarMode}_${dateKey}`,
+            kind: calendarMode,
+            year: imgItem.year,
+            month: imgItem.month,
+            day: calendarMode === 'daily' ? imgItem.day : undefined,
+            dateKey,
+            ext,
+            width: canvasSize.w,
+            height: canvasSize.h,
+            createdAt: Date.now() + i,
+            blob: rendered.blob,
+            thumbDataUrl: rendered.thumbDataUrl,
+          });
+        }
+      }
+      const refreshed = await getAllVaultItems();
+      setVaultItems(refreshed);
+      showToast(`已批量存入 ${images.length} 张到${calendarMode === 'daily' ? '日历' : '月历'}仓库`);
+    } finally {
+      setIsProcessing(false);
+      setExportProgress('');
+    }
+  };
+
+  const handleDownloadCurrent = async () => {
+    setIsProcessing(true);
+    setExportProgress('生成中...');
+    try {
+      const dateKey = `${formatDateKey(calendarMode, currentYear, currentMonth, currentDay)}${sideSuffix}`;
+      if (exportFormat === 'application/pdf') {
+        const rendered = await renderCardBlob(activeImage, currentYear, currentMonth, currentDay, currentTransform, 'image/png');
+        if (rendered) {
+          await downloadLosslessPdf(
+            [
+              {
+                blob: rendered.blob,
+                ext: 'png',
+                width: canvasSize.w,
+                height: canvasSize.h,
+                title: dateKey,
+              },
+            ],
+            `${dateKey}.pdf`
+          );
+          showToast(`已导出无损 PDF：${dateKey}.pdf`);
+        }
+        return;
+      }
+
+      const rendered = await renderCardBlob(activeImage, currentYear, currentMonth, currentDay, currentTransform);
+      if (rendered) {
+        const ext = exportFormat === 'image/png' ? 'png' : 'jpg';
+        const url = URL.createObjectURL(rendered.blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `${dateKey}.${ext}`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+      }
+    } finally {
+      setIsProcessing(false);
+      setExportProgress('');
+    }
+  };
+
+  const handleBatchExport = async () => {
+    if (images.length === 0) return;
+    if (exportFormat === 'application/pdf') {
+      setIsProcessing(true);
+      try {
+        const sorted = [...images].sort((a, b) => {
+          if (a.year !== b.year) return a.year - b.year;
+          if (a.month !== b.month) return a.month - b.month;
+          return a.day - b.day;
+        });
+        const pages: LosslessPdfPage[] = [];
+        for (let i = 0; i < sorted.length; i++) {
+          const item = sorted[i];
+          setExportProgress(`PDF ${i + 1}/${sorted.length}`);
+          const rendered = await renderCardBlob(item, item.year, item.month, item.day, item.transform, 'image/png');
+          if (rendered) {
+            pages.push({
+              blob: rendered.blob,
+              ext: 'png',
+              width: canvasSize.w,
+              height: canvasSize.h,
+              title: `${formatDateKey(calendarMode, item.year, item.month, item.day)}${sideSuffix}`,
+            });
+          }
+        }
+        if (pages.length > 0) {
+          const fileLabel = `${calendarMode === 'daily' ? '日历' : '月历'}${sideSuffix}_${formatDateKey('daily', now.getFullYear(), now.getMonth() + 1, now.getDate())}.pdf`;
+          await downloadLosslessPdf(pages, fileLabel);
+          showToast(`已导出 ${pages.length} 页无损 PDF`);
+        }
+      } catch {
+        showToast('无损 PDF 导出失败，请重试');
+      } finally {
+        setIsProcessing(false);
+        setExportProgress('');
+      }
+      return;
+    }
+
+    if (!window.JSZip) {
+      await handleDownloadCurrent();
+      return;
+    }
+    setIsProcessing(true);
+    try {
+      const zip = new window.JSZip();
+      const ext = exportFormat === 'image/png' ? 'png' : 'jpg';
+      const sorted = [...images].sort((a, b) => {
+        if (a.year !== b.year) return a.year - b.year;
+        if (a.month !== b.month) return a.month - b.month;
+        return a.day - b.day;
+      });
+      const usedNames = new Map<string, number>();
+
+      for (let i = 0; i < sorted.length; i++) {
+        const item = sorted[i];
+        setExportProgress(`${i + 1}/${sorted.length}`);
+        const rendered = await renderCardBlob(item, item.year, item.month, item.day, item.transform);
+        if (rendered) {
+          const baseKey = `${formatDateKey(calendarMode, item.year, item.month, item.day)}${sideSuffix}`;
+          const count = (usedNames.get(baseKey) || 0) + 1;
+          usedNames.set(baseKey, count);
+          const filename = count > 1 ? `${baseKey}_${count}.${ext}` : `${baseKey}.${ext}`;
+          zip.file(filename, rendered.blob);
+        }
+      }
+      const content = await zip.generateAsync({ type: 'blob' });
+      const url = URL.createObjectURL(content);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${calendarMode === 'daily' ? '日历' : '月历'}${sideSuffix}_${formatDateKey('daily', now.getFullYear(), now.getMonth() + 1, now.getDate())}.zip`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } finally {
+      setIsProcessing(false);
+      setExportProgress('');
+    }
+  };
+
+  const handleExportVaultZip = async (kind: VaultKind) => {
+    const items = sortVaultItemsChronologically(kind === 'daily' ? dailyVaultItems : monthlyVaultItems);
+    if (items.length === 0) return;
+    if (!window.JSZip) {
+      showToast('ZIP 库未加载完成');
+      return;
+    }
+    setIsProcessing(true);
+    setExportProgress('打包中...');
+    try {
+      const zip = new window.JSZip();
+      items.forEach((item) => {
+        zip.file(`${item.dateKey}.${item.ext}`, item.blob);
+      });
+      const content = await zip.generateAsync({ type: 'blob' });
+      const url = URL.createObjectURL(content);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${kind === 'daily' ? '日历仓库' : '月历仓库'}_${formatDateKey('daily', now.getFullYear(), now.getMonth() + 1, now.getDate())}.zip`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      showToast(`已导出 ${items.length} 张卡片为 ZIP`);
+    } finally {
+      setIsProcessing(false);
+      setExportProgress('');
+    }
+  };
+
+  const handleExportVaultPdf = async (kind: VaultKind, onlySelected = false) => {
+    const source = kind === 'daily' ? dailyVaultItems : monthlyVaultItems;
+    const filtered = onlySelected
+      ? source.filter((item) => vaultSelectedIds.includes(item.id))
+      : source;
+    const items = sortVaultItemsChronologically(filtered);
+    if (items.length === 0) {
+      showToast(onlySelected ? '请先勾选要合并导出的卡片' : '当前仓库暂无卡片');
+      return;
+    }
+    setIsProcessing(true);
+    setExportProgress('合成 PDF...');
+    try {
+      const pages: LosslessPdfPage[] = items.map((item) => ({
+        blob: item.blob,
+        ext: item.ext === 'png' ? 'png' : 'jpg',
+        width: item.width,
+        height: item.height,
+        title: item.dateKey,
+      }));
+      const baseName = kind === 'daily' ? '日历仓库' : '月历仓库';
+      const suffix = onlySelected ? `合并_${items.length}页` : '完整版';
+      const filename = `${baseName}_${suffix}_${formatDateKey('daily', now.getFullYear(), now.getMonth() + 1, now.getDate())}.pdf`;
+      await downloadLosslessPdf(pages, filename);
+      showToast(`已导出 ${items.length} 页无损 PDF`);
+    } catch {
+      showToast('无损 PDF 合成失败，请重试');
+    } finally {
+      setIsProcessing(false);
+      setExportProgress('');
+    }
+  };
+
+  const toggleVaultSelection = (id: string) => {
+    setVaultSelectedIds(prev =>
+      prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleDeleteVaultCard = async (id: string) => {
+    await deleteVaultItem(id);
+    setVaultItems(prev => prev.filter(item => item.id !== id));
+    setVaultSelectedIds(prev => prev.filter(x => x !== id));
+  };
+
+  const handleClearVaultTab = async (kind: VaultKind) => {
+    const removedIds = new Set(
+      vaultItems.filter(item => item.kind === kind).map(item => item.id)
+    );
+    await clearVaultByKind(kind);
+    setVaultItems(prev => prev.filter(item => item.kind !== kind));
+    setVaultSelectedIds(prev => prev.filter(id => !removedIds.has(id)));
+    showToast(`已清空${kind === 'daily' ? '日历' : '月历'}仓库`);
+  };
+
+  const handleDownloadVaultCard = (item: VaultItem) => {
+    const url = URL.createObjectURL(item.blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${item.dateKey}.${item.ext}`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleFullPreview = async () => {
+    const rendered = await renderCardBlob(activeImage, currentYear, currentMonth, currentDay, currentTransform, 'image/png');
+    if (rendered) {
+      const url = URL.createObjectURL(rendered.blob);
+      setPreviewSrc(url);
+      setTimeout(() => setIsPreviewVisible(true), 40);
+    }
+  };
+
+  const handleClosePreview = () => {
+    setIsPreviewVisible(false);
+    setTimeout(() => {
+      if (previewSrc) URL.revokeObjectURL(previewSrc);
+      setPreviewSrc(null);
+    }, 280);
+  };
+
+  const fontSelectOptions = useMemo(() => {
+    const pingFang = FONTS.find(f => f.name.includes('PingFang'));
+    const rest = FONTS.filter(f => !f.name.includes('PingFang'));
+    const ordered = pingFang ? [pingFang, ...rest] : FONTS;
+    return ordered.map(f => ({ value: f.value, label: f.name, fontFamily: f.value }));
+  }, []);
+
+  const monthSelectOptions = useMemo(
+    () => Array.from({ length: 12 }, (_, i) => ({ value: i + 1, label: `${i + 1}月` })),
+    []
+  );
+
+  const sidebarTabs: { id: SidebarTab; label: string; icon: React.ComponentType<{ size?: number }> }[] = [
+    { id: 'base', label: '基础', icon: CalendarDays },
+    { id: 'media', label: '图片', icon: ImageIcon },
+    { id: 'size', label: '尺寸', icon: Crop },
+    { id: 'art', label: '效果', icon: Sparkles },
+  ];
+
+  const sliderClass = flatSliderClass(isDark);
+  const activeVaultList = vaultTab === 'daily' ? dailyVaultItems : monthlyVaultItems;
+
+  return (
+    <div className={`${embedded ? 'relative w-full h-full' : 'fixed inset-0 z-50'} ${theme.textMain} font-sans flex flex-col overflow-y-auto lg:overflow-hidden bg-transparent`}>
+      <style>{`
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+      `}</style>
+
+      {/* TOAST */}
+      <AnimatePresence>
+        {toastMsg && (
+          <motion.div
+            initial={{ opacity: 0, y: -14, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -10, scale: 0.96 }}
+            transition={{ duration: 0.2 }}
+            style={{ ...glassDropdownStyle(isDark), color: isDark ? '#fff' : '#0f172a' }}
+            className="fixed top-20 left-1/2 -translate-x-1/2 z-[120] px-4 py-2 rounded-[14px] text-xs font-medium pointer-events-none"
+          >
+            {toastMsg}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* FULL SCREEN PREVIEW MODAL */}
+      {previewSrc && (
+        <div
+          className={`fixed inset-0 z-[100] flex items-center justify-center bg-black/90 backdrop-blur-md p-4 transition-all duration-300 ease-out ${isPreviewVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+          onClick={handleClosePreview}
+        >
+          <button onClick={handleClosePreview} className="absolute top-4 right-4 p-3 rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors z-10 backdrop-blur-md">
+            <X size={24} />
+          </button>
+          <img
+            src={previewSrc}
+            alt="Calendar Preview"
+            className={`max-w-full max-h-full object-contain shadow-2xl rounded-sm transition-all duration-300 ease-out ${isPreviewVisible ? 'scale-100 opacity-100' : 'scale-75 opacity-0'}`}
+            onClick={(e) => e.stopPropagation()}
+          />
+        </div>
+      )}
+
+      {/* VAULT MODAL (Repository sorted by date & category) */}
+      <AnimatePresence>
+        {isVaultOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            onClick={() => setIsVaultOpen(false)}
+            className="fixed inset-0 z-[90] flex items-center justify-center bg-black/65 backdrop-blur-md p-3 md:p-6"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              style={glassModalStyle(isDark)}
+              className="w-full max-w-4xl max-h-[85vh] rounded-[26px] flex flex-col overflow-hidden"
+            >
+              {/* Modal Header */}
+              <div className={`px-5 py-4 border-b ${theme.border} flex items-center justify-between gap-3 shrink-0`}>
+                <div className="flex items-center gap-3">
+                  <div className={`p-2 rounded-xl border ${theme.border} ${theme.bgItem}`}>
+                    <Archive size={18} />
+                  </div>
+                  <div>
+                    <h2 className={`text-sm md:text-base font-bold ${theme.textHighlight}`}>缓存仓库</h2>
+                    <p className="text-[11px] opacity-60">按制作类型分类存储，自动按日期顺序排序</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setIsVaultOpen(false)}
+                  className={`p-2 rounded-xl ${theme.btnBg} border ${theme.border}`}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {/* Vault Category Tabs & Actions */}
+              <div className={`px-5 py-3 border-b ${theme.border} flex flex-wrap items-center justify-between gap-2.5 shrink-0`}>
+                <LiquidSegmented
+                  value={vaultTab}
+                  onChange={setVaultTab}
+                  isDark={isDark}
+                  fullWidth={false}
+                  size="sm"
+                  options={[
+                    { value: 'monthly', label: `月历仓库 (${monthlyVaultItems.length})` },
+                    { value: 'daily', label: `日历仓库 (${dailyVaultItems.length})` },
+                  ]}
+                />
+
+                {activeVaultList.length > 0 && (() => {
+                  const activeSelectedCount = activeVaultList.filter(i => vaultSelectedIds.includes(i.id)).length;
+                  const allSelected = activeSelectedCount === activeVaultList.length;
+                  return (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const tabIds = activeVaultList.map(i => i.id);
+                          setVaultSelectedIds(prev => {
+                            if (allSelected) return prev.filter(id => !tabIds.includes(id));
+                            return Array.from(new Set([...prev, ...tabIds]));
+                          });
+                        }}
+                        className={`px-2.5 py-1.5 rounded-xl text-xs border ${theme.border} ${theme.btnBg} transition-colors flex items-center gap-1`}
+                      >
+                        <Check size={13} />
+                        {allSelected ? '取消全选' : '全选'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleClearVaultTab(vaultTab)}
+                        className="px-2.5 py-1.5 rounded-xl text-xs border border-red-400/30 text-red-400 hover:bg-red-500/15 transition-colors flex items-center gap-1"
+                      >
+                        <Trash2 size={13} /> 清空
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleExportVaultZip(vaultTab)}
+                        disabled={isProcessing}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-medium border ${theme.border} ${theme.btnBg} flex items-center gap-1.5 disabled:opacity-50`}
+                      >
+                        <Download size={13} />
+                        ZIP ({activeVaultList.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleExportVaultPdf(vaultTab, false)}
+                        disabled={isProcessing}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold border ${theme.border} ${theme.btnBg} flex items-center gap-1.5 disabled:opacity-50`}
+                        title="按日期顺序将当前仓库全部卡片合成为一个无损 PDF"
+                      >
+                        {isProcessing ? <Loader2 size={13} className="animate-spin" /> : <FileText size={13} />}
+                        导出全部 PDF
+                      </button>
+                      {activeSelectedCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleExportVaultPdf(vaultTab, true)}
+                          disabled={isProcessing}
+                          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold shadow flex items-center gap-1.5 disabled:opacity-50 ${theme.primaryBtnBg}`}
+                          title="按日期顺序将勾选的卡片合并导出为一个无损 PDF"
+                        >
+                          {isProcessing ? <Loader2 size={13} className="animate-spin" /> : <FileText size={13} />}
+                          合并导出 PDF ({activeSelectedCount})
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* Vault Grid */}
+              <div className="flex-1 overflow-y-auto p-5 no-scrollbar">
+                {activeVaultList.length === 0 ? (
+                  <div className={`border-2 border-dashed ${theme.border} rounded-2xl py-20 text-center opacity-60`}>
+                    <Archive size={32} className="mx-auto mb-3 opacity-50" />
+                    <p className="text-sm font-medium">
+                      {vaultTab === 'daily' ? '日历仓库' : '月历仓库'} 暂无缓存卡片
+                    </p>
+                    <p className="text-xs opacity-70 mt-1">在编辑器顶部点击“存入仓库”即可按日期自动归档</p>
+                  </div>
+                ) : (
+                  <>
+                    <p className="text-[11px] opacity-55 mb-3">
+                      点击卡片可勾选多张，再点击右上角「合并导出 PDF」按日期顺序合成无损 PDF。
+                    </p>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+                      {sortVaultItemsChronologically(activeVaultList).map(item => {
+                        const isSelected = vaultSelectedIds.includes(item.id);
+                        return (
+                          <div
+                            key={item.id}
+                            onClick={() => toggleVaultSelection(item.id)}
+                            className={`group rounded-2xl border overflow-hidden flex flex-col cursor-pointer transition-all ${
+                              isSelected
+                                ? (isDark
+                                    ? 'border-white ring-2 ring-white/40 bg-white/[0.12]'
+                                    : 'border-[#141416] ring-2 ring-[#141416]/25 bg-black/[0.06]')
+                                : `${theme.border} ${theme.bgItem}`
+                            }`}
+                          >
+                            <div className="relative bg-black/15 aspect-[4/5] flex items-center justify-center overflow-hidden p-2">
+                              <img
+                                src={item.thumbDataUrl}
+                                alt={item.dateKey}
+                                className="max-w-full max-h-full object-contain rounded shadow-md"
+                              />
+                              {/* Selection checkbox indicator */}
+                              <div
+                                className={`absolute top-2 left-2 w-5 h-5 rounded-[6px] border flex items-center justify-center transition-all ${
+                                  isSelected
+                                    ? (isDark ? 'bg-white text-[#141416] border-white' : 'bg-[#141416] text-white border-[#141416]')
+                                    : 'bg-black/45 border-white/50 text-transparent group-hover:bg-black/65'
+                                }`}
+                              >
+                                <Check size={12} strokeWidth={3} />
+                              </div>
+                              <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDownloadVaultCard(item);
+                                  }}
+                                  className="p-1.5 rounded-lg bg-black/65 text-white hover:bg-black/85 backdrop-blur-sm"
+                                  title="下载此张"
+                                >
+                                  <Download size={13} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDeleteVaultCard(item.id);
+                                  }}
+                                  className="p-1.5 rounded-lg bg-red-500/80 text-white hover:bg-red-500 backdrop-blur-sm"
+                                  title="删除"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </div>
+                            </div>
+                            <div className="px-3 py-2 flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold font-mono truncate">{item.dateKey}</span>
+                              <span className="text-[10px] opacity-55 uppercase shrink-0">{item.ext}</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* HEADER */}
+      <header
+        className={`relative z-20 h-16 flex items-center justify-between px-3 md:px-8 shrink-0 sticky top-0 lg:static ${embedded ? 'lg:hidden' : ''}`}
+        style={glassHeaderStyle(isDark)}
+      >
+        <div className="flex items-center gap-2 md:gap-4 min-w-0">
+          <button
+            onClick={onBack}
+            className={`w-8 h-8 md:w-10 md:h-10 rounded-full ${theme.btnBg} border ${theme.border} flex items-center justify-center transition-all duration-300 hover:scale-105 active:scale-95 group shadow-sm shrink-0`}
+          >
+            <ArrowLeft className={`w-4 h-4 md:w-5 md:h-5 ${theme.textMain} group-hover:-translate-x-0.5 transition-transform`} />
+          </button>
+          <h1 className={`text-sm md:text-xl font-bold tracking-tight ${theme.textHighlight} flex items-center gap-2 md:gap-3 truncate`}>
+            <div className={`p-1.5 md:p-2 rounded-xl border shadow-sm shrink-0 ${isDark ? 'bg-white/5 border-white/10 text-white' : 'bg-black/5 border-black/5 text-slate-900'}`}>
+              <CalendarDays className="w-4 h-4 md:w-5 md:h-5" />
+            </div>
+            <span className="whitespace-nowrap">日历编辑器</span>
+          </h1>
+        </div>
+
+        <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
+          <button
+            onClick={() => { setVaultTab(calendarMode); setIsVaultOpen(true); }}
+            className={`h-9 px-2.5 md:px-3.5 rounded-xl font-medium text-xs md:text-sm border ${theme.border} ${theme.btnBg} inline-flex items-center gap-1.5 leading-none transition-all active:scale-95 ${theme.textHighlight}`}
+            title="打开缓存仓库"
+          >
+            <Archive size={15} />
+            <span className="hidden sm:inline">仓库</span>
+            {vaultItems.length > 0 && (
+              <span className="h-4 min-w-[16px] px-1 text-[10px] font-bold rounded bg-white/15 inline-flex items-center justify-center leading-none tabular-nums">
+                {vaultItems.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={handleSaveCurrentToVault}
+            disabled={isProcessing}
+            className={`h-9 px-2.5 md:px-3.5 rounded-xl font-medium text-xs md:text-sm border ${theme.border} ${theme.btnBg} inline-flex items-center gap-1.5 leading-none disabled:opacity-50 transition-all active:scale-95 ${theme.textHighlight}`}
+            title="将当前卡片存入仓库"
+          >
+            <Save size={15} />
+            <span className="hidden md:inline">存入仓库</span>
+          </button>
+
+          {images.length > 1 && (
+            <button
+              onClick={handleBatchSaveToVault}
+              disabled={isProcessing}
+              className={`hidden sm:inline-flex h-9 px-3 rounded-xl font-medium text-xs border ${theme.border} ${theme.btnBg} items-center gap-1.5 leading-none disabled:opacity-50 transition-all active:scale-95 ${theme.textHighlight}`}
+              title="将所有已上传卡片存入仓库"
+            >
+              <Save size={14} />
+              <span>批量存入</span>
+            </button>
+          )}
+
+          <button
+            onClick={handleDownloadCurrent}
+            disabled={isProcessing}
+            className={`h-9 px-2.5 md:px-3.5 rounded-xl font-medium text-xs md:text-sm border ${theme.border} ${theme.btnBg} inline-flex items-center gap-1.5 leading-none disabled:opacity-50 transition-all active:scale-95 ${theme.textHighlight}`}
+          >
+            {isProcessing && !exportProgress ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+            <span className="hidden sm:inline">导出</span>
+          </button>
+
+          {images.length > 1 && (
+            <button
+              onClick={handleBatchExport}
+              disabled={isProcessing}
+              className={`h-9 px-3 md:px-4 rounded-xl font-medium text-xs md:text-sm shadow-lg inline-flex items-center gap-1.5 leading-none disabled:opacity-50 transition-all active:scale-95 ${theme.primaryBtnBg}`}
+            >
+              {isProcessing ? <Loader2 size={15} className="animate-spin" /> : exportFormat === 'application/pdf' ? <FileText size={15} /> : <Download size={15} />}
+              <span>
+                {isProcessing && exportProgress
+                  ? exportProgress
+                  : exportFormat === 'application/pdf'
+                    ? `PDF (${images.length})`
+                    : `ZIP (${images.length})`}
+              </span>
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* MAIN CONTENT */}
+      <div className="relative z-10 flex flex-1 flex-col lg:flex-row min-h-0 w-full p-2 md:p-6 gap-3 md:gap-6 pt-2 lg:p-0 lg:gap-0">
+
+        {/* LEFT SIDEBAR */}
+        <aside
+          className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col order-2 lg:order-1 h-[48%] lg:h-full relative overflow-hidden lg:border-r border-t lg:border-t-0 ${theme.border}`}
+          style={uiPanelStyle}
+        >
+          {/* Sidebar Section Tabs + Front/Back Switcher */}
+          <div className={`p-3 border-b ${theme.border} shrink-0 space-y-2.5`}>
+            <LiquidSegmented
+              value={sidebarTab}
+              onChange={setSidebarTab}
+              isDark={isDark}
+              stacked
+              size="xs"
+              options={sidebarTabs.map((tab) => {
+                const Icon = tab.icon;
+                return {
+                  value: tab.id,
+                  label: tab.label,
+                  icon: <Icon size={14} />,
+                };
+              })}
+            />
+            <LiquidSegmented
+              value={activeSide}
+              onChange={setActiveSide}
+              isDark={isDark}
+              size="xs"
+              options={[
+                { value: 'front', label: '正面' },
+                { value: 'back', label: '背面' },
+              ]}
+            />
+          </div>
+
+          <div className="flex-1 overflow-y-auto no-scrollbar p-4 md:p-5 space-y-4">
+            <input type="file" multiple ref={fileInputRef} className="hidden" onChange={handleFileUpload} accept="image/*" />
+
+            {/* --- TAB: 基础 --- */}
+            {sidebarTab === 'base' && (
+              <>
+                <CollapsibleSection title="模式与日期" isDark={isDark} noDivider contentClassName="pt-3 space-y-4">
+                  <LiquidSegmented
+                    value={calendarMode}
+                    onChange={handleSwitchCalendarMode}
+                    isDark={isDark}
+                    options={[
+                      { value: 'monthly', label: '月历' },
+                      { value: 'daily', label: '日历' },
+                    ]}
+                  />
+
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs opacity-75">
+                        {calendarMode === 'daily' ? '日期设置' : '年月设置'}
+                      </span>
+                      <label className="flex items-center gap-1.5 text-[11px] opacity-75 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={autoIncrementDate}
+                          onChange={(e) => setAutoIncrementDate(e.target.checked)}
+                          className={`rounded ${theme.checkboxCls}`}
+                        />
+                        {calendarMode === 'daily' ? '批量递增日期' : '批量递增月份'}
+                      </label>
+                    </div>
+
+                    {calendarMode === 'daily' ? (
+                      <div className="flex items-center justify-between py-1 gap-2">
+                        <button onClick={() => stepDailyDay(-1)} className={`w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0 ${theme.btnBg}`} title="前一天">
+                          <ChevronLeft size={16} />
+                        </button>
+                        <div className="grid grid-cols-3 gap-1.5 flex-1 min-w-0">
+                          <input
+                            type="number"
+                            value={currentYear}
+                            onChange={(e) => setCurrentDate(parseInt(e.target.value) || now.getFullYear(), currentMonth, currentDay)}
+                            className={`w-full h-9 text-center rounded-[10px] text-xs font-medium ${theme.bgInput} tabular-nums`}
+                          />
+                          <input
+                            type="number"
+                            min="1"
+                            max="12"
+                            value={currentMonth}
+                            onChange={(e) => setCurrentDate(currentYear, Math.max(1, Math.min(12, parseInt(e.target.value) || 1)), currentDay)}
+                            className={`w-full h-9 text-center rounded-[10px] text-xs font-medium ${theme.bgInput} tabular-nums`}
+                          />
+                          <input
+                            type="number"
+                            min="1"
+                            max="31"
+                            value={currentDay}
+                            onChange={(e) => setCurrentDate(currentYear, currentMonth, Math.max(1, Math.min(31, parseInt(e.target.value) || 1)))}
+                            className={`w-full h-9 text-center rounded-[10px] text-xs font-medium ${theme.bgInput} tabular-nums`}
+                          />
+                        </div>
+                        <button onClick={() => stepDailyDay(1)} className={`w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0 ${theme.btnBg}`} title="后一天">
+                          <ChevronRight size={16} />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between py-1 gap-2">
+                        <button onClick={() => setCurrentDate(currentYear, currentMonth - 1)} className={`w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0 ${theme.btnBg}`}>
+                          <ChevronLeft size={16} />
+                        </button>
+                        <div className="grid grid-cols-2 gap-2 flex-1 min-w-0">
+                          <input
+                            type="number"
+                            value={currentYear}
+                            onChange={(e) => setCurrentDate(parseInt(e.target.value) || now.getFullYear(), currentMonth)}
+                            className={`w-full h-9 text-center rounded-[10px] text-xs font-medium ${theme.bgInput} tabular-nums`}
+                          />
+                          <GlassSelect
+                            value={currentMonth}
+                            options={monthSelectOptions}
+                            onChange={(m) => setCurrentDate(currentYear, m)}
+                            isDark={isDark}
+                            compact
+                            centerLabel
+                            className="w-full"
+                            triggerClassName="font-medium tabular-nums"
+                          />
+                        </div>
+                        <button onClick={() => setCurrentDate(currentYear, currentMonth + 1)} className={`w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0 ${theme.btnBg}`}>
+                          <ChevronRight size={16} />
+                        </button>
+                      </div>
+                    )}
+
+                    {calendarMode === 'daily' && (
+                      <div className="flex items-center gap-1.5 text-[10px] opacity-65">
+                        <Lock size={11} />
+                        <span>已固定日历尺寸：{DAILY_FIXED_SIZE.mmLabel}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <label className="flex items-center justify-between py-0.5 cursor-pointer text-xs">
+                    <span>显示日历排版</span>
+                    <input
+                      type="checkbox"
+                      checked={style.showCalendar !== false}
+                      onChange={(e) => updateStyle('showCalendar', e.target.checked)}
+                      className={`rounded ${theme.checkboxCls}`}
+                    />
+                  </label>
+                </CollapsibleSection>
+
+                <CollapsibleSection title="排版与字体" isDark={isDark} contentClassName="pt-3 space-y-4">
+                  <div className="space-y-2">
+                    <span className="text-[11px] opacity-65 block">
+                      {calendarMode === 'daily' ? '日期格式预设' : '排版格式'}
+                    </span>
+                    {calendarMode === 'daily' ? (
+                      <GlassSelect
+                        value={style.dailyPreset}
+                        options={DAILY_PRESET_OPTIONS}
+                        onChange={applyDailyPreset}
+                        isDark={isDark}
+                      />
+                    ) : (
+                      <GlassSelect
+                        value={style.layout}
+                        options={LAYOUT_OPTIONS}
+                        onChange={(val) => updateStyle('layout', val)}
+                        isDark={isDark}
+                      />
+                    )}
+                  </div>
+
+                  <div className={calendarMode === 'monthly' ? 'grid grid-cols-2 gap-2' : 'space-y-1'}>
+                    <div>
+                      <span className="text-[11px] opacity-65 block mb-1">语言格式</span>
+                      <GlassSelect
+                        value={style.lang}
+                        options={LANG_OPTIONS}
+                        onChange={(val) => updateStyle('lang', val)}
+                        isDark={isDark}
+                      />
+                    </div>
+                    {calendarMode === 'monthly' && (
+                      <div>
+                        <span className="text-[11px] opacity-65 block mb-1">每周起始</span>
+                        <LiquidSegmented
+                          value={style.weekStartsMonday}
+                          onChange={(val) => updateStyle('weekStartsMonday', val)}
+                          isDark={isDark}
+                          size="xs"
+                          options={[
+                            { value: true, label: '周一' },
+                            { value: false, label: '周日' },
+                          ]}
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-2.5">
+                    <span className="text-[11px] opacity-65 block">字体选择</span>
+                    <GlassSelect
+                      value={style.fontFamily}
+                      options={fontSelectOptions}
+                      onChange={(val) => updateStyle('fontFamily', val)}
+                      isDark={isDark}
+                    />
+                    {calendarMode === 'monthly' && (
+                      <LiquidSegmented
+                        value={style.align}
+                        onChange={(val) => updateStyle('align', val)}
+                        isDark={isDark}
+                        size="xs"
+                        options={[
+                          { value: 'left', label: '左对齐', icon: <AlignLeft size={12} /> },
+                          { value: 'center', label: '居中', icon: <AlignCenter size={12} /> },
+                          { value: 'right', label: '右对齐', icon: <AlignRight size={12} /> },
+                        ]}
+                      />
+                    )}
+                  </div>
+                </CollapsibleSection>
+
+                <CollapsibleSection title={calendarMode === 'daily' ? '日期数字样式' : '月历标题样式'} isDark={isDark} contentClassName="pt-3 space-y-4">
+                  <div>
+                    <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                      <span>大小</span>
+                      <span className="font-mono">{Math.round(style.headerScale * 100)}%</span>
+                    </div>
+                    <input type="range" min="0.5" max="2.0" step="0.02" value={style.headerScale} onChange={(e) => updateStyle('headerScale', parseFloat(e.target.value))} className={sliderClass} />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                      <span>字间距</span>
+                      <span className="font-mono">{style.headerLetterSpacing}</span>
+                    </div>
+                    <input type="range" min="-4" max="16" step="0.5" value={style.headerLetterSpacing} onChange={(e) => updateStyle('headerLetterSpacing', parseFloat(e.target.value))} className={sliderClass} />
+                  </div>
+                  {calendarMode === 'monthly' && (
+                    <div>
+                      <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                        <span>行距</span>
+                        <span className="font-mono">{style.headerLineHeight.toFixed(2)}</span>
+                      </div>
+                      <input type="range" min="0.8" max="2.2" step="0.05" value={style.headerLineHeight} onChange={(e) => updateStyle('headerLineHeight', parseFloat(e.target.value))} className={sliderClass} />
+                    </div>
+                  )}
+                </CollapsibleSection>
+
+                <CollapsibleSection title={calendarMode === 'daily' ? '星期与年月样式' : '月历主体样式'} isDark={isDark} contentClassName="pt-3 space-y-4">
+                  <div>
+                    <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                      <span>大小</span>
+                      <span className="font-mono">{Math.round(style.bodyScale * 100)}%</span>
+                    </div>
+                    <input type="range" min="0.5" max="2.0" step="0.02" value={style.bodyScale} onChange={(e) => updateStyle('bodyScale', parseFloat(e.target.value))} className={sliderClass} />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                      <span>字间距</span>
+                      <span className="font-mono">{style.bodyLetterSpacing}</span>
+                    </div>
+                    <input type="range" min="-2" max="16" step="0.5" value={style.bodyLetterSpacing} onChange={(e) => updateStyle('bodyLetterSpacing', parseFloat(e.target.value))} className={sliderClass} />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                      <span>行距</span>
+                      <span className="font-mono">{style.bodyLineHeight.toFixed(2)}</span>
+                    </div>
+                    <input type="range" min="0.9" max="2.4" step="0.05" value={style.bodyLineHeight} onChange={(e) => updateStyle('bodyLineHeight', parseFloat(e.target.value))} className={sliderClass} />
+                  </div>
+                </CollapsibleSection>
+
+                <CollapsibleSection title="位置调整" isDark={isDark} contentClassName="pt-3 space-y-4">
+                  <div>
+                    <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                      <span>水平位置</span>
+                      <span className="font-mono">{Math.round(style.calX)}%</span>
+                    </div>
+                    <input type="range" min="5" max="95" step="1" value={style.calX} onChange={(e) => updateStyle('calX', parseFloat(e.target.value))} className={sliderClass} />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                      <span>垂直位置</span>
+                      <span className="font-mono">{Math.round(style.calY)}%</span>
+                    </div>
+                    <input type="range" min="5" max="95" step="1" value={style.calY} onChange={(e) => updateStyle('calY', parseFloat(e.target.value))} className={sliderClass} />
+                  </div>
+                  {(() => {
+                    const posPresets = calendarMode === 'daily'
+                      ? [
+                          { value: 'bl', label: '底左', x: 28, y: 89 },
+                          { value: 'bc', label: '底中', x: 50, y: 89 },
+                          { value: 'br', label: '底右', x: 72, y: 89 },
+                          { value: 'tl', label: '顶左', x: 28, y: 12 },
+                          { value: 'cc', label: '居中', x: 50, y: 50 },
+                        ]
+                      : [
+                          { value: 'top', label: '居上', x: 50, y: 18 },
+                          { value: 'center', label: '居中', x: 50, y: 50 },
+                          { value: 'bottom', label: '居下', x: 50, y: 82 },
+                          { value: 'bl', label: '左下', x: 34, y: 82 },
+                          { value: 'br', label: '右下', x: 66, y: 82 },
+                        ];
+                    const activePos = posPresets.find(p => Math.abs(p.x - style.calX) < 1 && Math.abs(p.y - style.calY) < 1)?.value ?? '';
+                    return (
+                      <LiquidSegmented
+                        value={activePos}
+                        onChange={(val) => {
+                          const target = posPresets.find(p => p.value === val);
+                          if (target) setStyle(prev => ({ ...prev, calX: target.x, calY: target.y }));
+                        }}
+                        isDark={isDark}
+                        size="xs"
+                        options={posPresets.map(p => ({ value: p.value, label: p.label }))}
+                      />
+                    );
+                  })()}
+                </CollapsibleSection>
+
+                <CollapsibleSection
+                  title="节假日与特殊日期"
+                  isDark={isDark}
+                  rightExtra={
+                    ((style.customMarkedDates?.length || 0) > 0 || (style.excludedHolidayDates?.length || 0) > 0) ? (
+                      <button
+                        type="button"
+                        onClick={() => setStyle(prev => ({ ...prev, customMarkedDates: [], excludedHolidayDates: [] }))}
+                        className={`text-[10px] px-2 py-0.5 rounded-[6px] ${theme.btnBg}`}
+                      >
+                        重置手选 · {style.customMarkedDates?.length || 0}
+                      </button>
+                    ) : undefined
+                  }
+                  contentClassName="pt-3 space-y-3.5"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <label className="flex items-center gap-2 text-[11px] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(style.markHolidays)}
+                        onChange={(e) => updateStyle('markHolidays', e.target.checked)}
+                        className={`rounded ${theme.checkboxCls}`}
+                      />
+                      <span>标记法定节假日</span>
+                    </label>
+                    <div className="flex items-center gap-2 text-[11px] shrink-0">
+                      <span className="opacity-70">标记专色</span>
+                      <GlassColorPicker
+                        value={style.markColor || style.accentColor}
+                        onChange={(c) => updateStyle('markColor', c)}
+                        isDark={isDark}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="text-[10px] opacity-60 block mb-1.5">标记圈选样式</span>
+                    <LiquidSegmented
+                      value={style.holidayMarkStyle ?? 'handdrawn'}
+                      onChange={(val) => updateStyle('holidayMarkStyle', val as HolidayMarkStyle)}
+                      isDark={isDark}
+                      size="xs"
+                      options={[
+                        { value: 'handdrawn', label: '手绘圈' },
+                        { value: 'circle', label: '实线圆' },
+                        { value: 'dashed', label: '虚线圆' },
+                        { value: 'fill', label: '专色填' },
+                        { value: 'highlight', label: '高亮' },
+                      ]}
+                    />
+                  </div>
+                  <p className="text-[10px] opacity-55 leading-relaxed">
+                    可直接在右侧预览区点击任意日期数字，添加或取消特殊日期标记。
+                  </p>
+                </CollapsibleSection>
+
+                <CollapsibleSection title="色彩与显示选项" isDark={isDark} contentClassName="pt-3 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] opacity-65">配色</span>
+                    <button
+                      type="button"
+                      onClick={handleAutoColorFromPhoto}
+                      className={`text-[10px] px-2 py-0.5 rounded-[6px] inline-flex items-center gap-1 ${theme.btnBg}`}
+                    >
+                      <Wand2 size={10} /> 随图智能取色
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { label: '主文字', key: 'textColor' as const },
+                      { label: '周末色', key: 'weekendColor' as const },
+                      { label: '强调色', key: 'accentColor' as const },
+                    ].map(c => (
+                      <div key={c.key} className="flex items-center gap-2 py-1">
+                        <GlassColorPicker
+                          value={style[c.key]}
+                          onChange={(val) => updateStyle(c.key, val)}
+                          isDark={isDark}
+                        />
+                        <span className="text-[11px]">{c.label}</span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                      <span>文字透明度</span>
+                      <span className="font-mono">{Math.round((style.textOpacity ?? 1) * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0.05"
+                      max="1"
+                      step="0.05"
+                      value={style.textOpacity ?? 1}
+                      onChange={(e) => updateStyle('textOpacity', parseFloat(e.target.value))}
+                      className={sliderClass}
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                      <span>文字饱和度</span>
+                      <span className="font-mono">{Math.round((style.textSaturation ?? 1) * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="2"
+                      step="0.05"
+                      value={style.textSaturation ?? 1}
+                      onChange={(e) => updateStyle('textSaturation', parseFloat(e.target.value))}
+                      className={sliderClass}
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                      <span>文字毛玻璃</span>
+                      <span className="font-mono">
+                        {(style.textGlassBlur ?? 0) > 0 ? `${style.textGlassBlur}px` : '关闭'}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="36"
+                      step="1"
+                      value={style.textGlassBlur ?? 0}
+                      onChange={(e) => updateStyle('textGlassBlur', parseInt(e.target.value))}
+                      className={sliderClass}
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between items-center text-[10px] opacity-70 mb-2">
+                      <span>文字底衬透明度</span>
+                      <div className="flex items-center gap-2">
+                        <GlassColorPicker
+                          value={style.calBgColor}
+                          onChange={(val) => updateStyle('calBgColor', val)}
+                          isDark={isDark}
+                        />
+                        <span className="font-mono">{Math.round(style.calBgOpacity * 100)}%</span>
+                      </div>
+                    </div>
+                    <input type="range" min="0" max="0.95" step="0.05" value={style.calBgOpacity} onChange={(e) => updateStyle('calBgOpacity', parseFloat(e.target.value))} className={sliderClass} />
+                  </div>
+
+                  <input
+                    type="text"
+                    value={style.subtitle}
+                    onChange={(e) => updateStyle('subtitle', e.target.value)}
+                    placeholder="底部寄语"
+                    className={`w-full h-9 px-3 rounded-[10px] text-xs ${theme.bgInput}`}
+                  />
+
+                  <div className="grid grid-cols-2 gap-y-2.5 gap-x-2 text-[11px]">
+                    {!(calendarMode === 'daily' && style.dailyPreset === 'center_inline') && (
+                      <label className="flex items-center gap-2 py-0.5 cursor-pointer">
+                        <input type="checkbox" checked={style.showYear} onChange={(e) => updateStyle('showYear', e.target.checked)} className={`rounded ${theme.checkboxCls}`} />
+                        <span>显示年份</span>
+                      </label>
+                    )}
+                    {calendarMode === 'monthly' && (
+                      <>
+                        <label className="flex items-center gap-2 py-0.5 cursor-pointer">
+                          <input type="checkbox" checked={style.showWeekdays} onChange={(e) => updateStyle('showWeekdays', e.target.checked)} className={`rounded ${theme.checkboxCls}`} />
+                          <span>显示星期</span>
+                        </label>
+                        <label className="flex items-center gap-2 py-0.5 cursor-pointer">
+                          <input type="checkbox" checked={style.highlightWeekend} onChange={(e) => updateStyle('highlightWeekend', e.target.checked)} className={`rounded ${theme.checkboxCls}`} />
+                          <span>高亮周末</span>
+                        </label>
+                        <label className="flex items-center gap-2 py-0.5 cursor-pointer">
+                          <input type="checkbox" checked={style.showDivider} onChange={(e) => updateStyle('showDivider', e.target.checked)} className={`rounded ${theme.checkboxCls}`} />
+                          <span>显示分割线</span>
+                        </label>
+                      </>
+                    )}
+                  </div>
+                </CollapsibleSection>
+              </>
+            )}
+
+            {/* --- TAB: 图片 --- */}
+            {sidebarTab === 'media' && (
+              <>
+                <CollapsibleSection
+                  title={`图片暂存区 · ${images.length}`}
+                  isDark={isDark}
+                  noDivider
+                  rightExtra={
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className={`text-[10px] px-2.5 py-1 rounded-[7px] ${theme.btnBg} flex items-center gap-1`}
+                    >
+                      <Upload size={11} /> 批量上传
+                    </button>
+                  }
+                  contentClassName="pt-3 space-y-2.5"
+                >
+                  {images.length === 0 ? (
+                    <div
+                      onClick={() => fileInputRef.current?.click()}
+                      className={`border-2 border-dashed ${theme.border} rounded-xl p-6 flex flex-col items-center justify-center text-center cursor-pointer ${theme.btnBg} opacity-75 hover:opacity-100 transition-all`}
+                    >
+                      <Upload size={20} className="mb-2 opacity-60" />
+                      <span className="text-xs font-medium">点击上传图片（支持批量）</span>
+                      <span className="text-[10px] opacity-50 mt-1">
+                        也可直接点击右侧预览区图片框上传，暂存区可随时调整顺序
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      <p className="text-[10px] opacity-55 leading-relaxed">
+                        拖拽或点击上下箭头可随时调整顺序（多图拼图与批量导出按此顺序生效）
+                      </p>
+                      <div className="flex flex-col gap-1.5 max-h-[210px] overflow-y-auto no-scrollbar pr-0.5">
+                        {images.map((img, idx) => {
+                          const isCollage = (style.photoLayoutMode ?? 'single') === 'collage';
+                          const activeSlotCount = COLLAGE_LAYOUTS.find(c => c.value === (style.collageLayout ?? '2h'))?.slots ?? 2;
+                          const isUsedInCollage = isCollage && idx < activeSlotCount;
+                          return (
+                            <div
+                              key={img.id}
+                              draggable
+                              onDragStart={(e) => {
+                                setDragReorderIdx(idx);
+                                e.dataTransfer.effectAllowed = 'move';
+                              }}
+                              onDragOver={(e) => {
+                                e.preventDefault();
+                                if (dragOverIdx !== idx) setDragOverIdx(idx);
+                              }}
+                              onDrop={(e) => {
+                                e.preventDefault();
+                                if (dragReorderIdx !== null && dragReorderIdx !== idx) {
+                                  reorderImages(dragReorderIdx, idx);
+                                }
+                                setDragReorderIdx(null);
+                                setDragOverIdx(null);
+                              }}
+                              onDragEnd={() => {
+                                setDragReorderIdx(null);
+                                setDragOverIdx(null);
+                              }}
+                              onClick={() => setActiveImageId(img.id)}
+                              className={`flex items-center p-1.5 rounded-[9px] transition-colors cursor-pointer group ${
+                                dragOverIdx === idx && dragReorderIdx !== idx
+                                  ? (isDark ? 'ring-1 ring-white/60 bg-white/[0.14]' : 'ring-1 ring-[#141416]/50 bg-black/[0.1]')
+                                  : activeImageId === img.id
+                                    ? (isDark ? 'bg-white/[0.12] text-white' : 'bg-black/[0.08] text-[#141416]')
+                                    : `${theme.bgItem} opacity-85 hover:opacity-100`
+                              }`}
+                            >
+                              <span className="p-1 opacity-40 group-hover:opacity-80 cursor-grab shrink-0" title="拖拽排序">
+                                <GripVertical size={12} />
+                              </span>
+                              <span
+                                className={`text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded-[5px] mr-2 shrink-0 ${
+                                  isUsedInCollage
+                                    ? (isDark ? 'bg-white/20 text-white' : 'bg-[#141416] text-white')
+                                    : (isDark ? 'bg-white/[0.07] text-white/65' : 'bg-black/[0.06] text-[#141416]/70')
+                                }`}
+                              >
+                                {isUsedInCollage ? `格${idx + 1}` : `#${idx + 1}`}
+                              </span>
+                              <img src={img.src} className="w-9 h-9 rounded-lg object-cover bg-black/20 shrink-0" alt={img.name} />
+                              <div className="flex-1 min-w-0 ml-2">
+                                <p className="text-xs font-medium truncate">{img.name}</p>
+                                <p className="text-[10px] opacity-55 font-mono">
+                                  {formatDateKey(calendarMode, img.year, img.month, img.day)}{sideSuffix}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-0.5 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    reorderImages(idx, idx - 1);
+                                  }}
+                                  className="p-1 rounded-md hover:bg-black/10 dark:hover:bg-white/10 disabled:opacity-25 transition-opacity"
+                                  title="上移"
+                                >
+                                  <ChevronUp size={12} />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === images.length - 1}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    reorderImages(idx, idx + 1);
+                                  }}
+                                  className="p-1 rounded-md hover:bg-black/10 dark:hover:bg-white/10 disabled:opacity-25 transition-opacity"
+                                  title="下移"
+                                >
+                                  <ChevronDown size={12} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => deleteImage(e, img.id)}
+                                  className="p-1 rounded-md hover:bg-red-500/20 text-red-400 opacity-70 hover:opacity-100 transition-all"
+                                  title="删除"
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                </CollapsibleSection>
+
+                <CollapsibleSection title="多图拼图排版" isDark={isDark} contentClassName="pt-3 space-y-3.5">
+                  <LiquidSegmented
+                    value={style.photoLayoutMode ?? 'single'}
+                    onChange={(mode: PhotoLayoutMode) => {
+                      setStyle(prev => ({
+                        ...prev,
+                        photoLayoutMode: mode,
+                        collageLayout: prev.collageLayout ?? '2h',
+                        collageGap: prev.collageGap ?? 10,
+                      }));
+                      if (mode === 'collage') {
+                        setImages(prev => prev.map(item =>
+                          Math.abs(item.transform.scale - 0.78) < 0.005 && item.transform.x === 0 && item.transform.y === -15
+                            ? { ...item, transform: { ...item.transform, x: 0, y: 0, scale: 1 } }
+                            : item
+                        ));
+                      }
+                    }}
+                    isDark={isDark}
+                    size="xs"
+                    options={[
+                      { value: 'single', label: '单张照片' },
+                      { value: 'collage', label: '多图拼图' },
+                    ]}
+                  />
+
+                  {(style.photoLayoutMode ?? 'single') === 'collage' && (() => {
+                    const currentLayout = style.collageLayout ?? '2h';
+                    const slotCount = COLLAGE_LAYOUTS.find(c => c.value === currentLayout)?.slots ?? 2;
+                    return (
+                      <div className="space-y-3.5">
+                        <div>
+                          <span className="text-[11px] opacity-65 block mb-1.5">拼图板式</span>
+                          <LiquidChipGrid
+                            columns={3}
+                            value={currentLayout}
+                            onChange={(val) => updateStyle('collageLayout', val)}
+                            isDark={isDark}
+                            itemClassName="py-1.5 px-1 text-[11px]"
+                            groupId="cal-collage-layout"
+                            options={COLLAGE_LAYOUTS.map(c => ({ value: c.value, label: c.label }))}
+                          />
+                        </div>
+
+                        <div>
+                          <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                            <span>拼图间距</span>
+                            <span className="font-mono">{style.collageGap ?? 10}px</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="0"
+                            max="40"
+                            step="1"
+                            value={style.collageGap ?? 10}
+                            onChange={(e) => updateStyle('collageGap', parseInt(e.target.value))}
+                            className={sliderClass}
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 text-[10px] opacity-65">
+                          <span>按暂存区前 {slotCount} 张排入（点击画布格子可单独拖动缩放）</span>
+                          {images.length < slotCount && (
+                            <button
+                              type="button"
+                              onClick={() => fileInputRef.current?.click()}
+                              className={`shrink-0 px-2 py-0.5 rounded-[6px] inline-flex items-center gap-0.5 ${theme.btnBg}`}
+                            >
+                              <Plus size={10} /> 补图
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </CollapsibleSection>
+
+                <CollapsibleSection
+                  title="大小与位置"
+                  isDark={isDark}
+                  rightExtra={
+                    <div className="flex items-center gap-1.5">
+                      {images.length > 1 && (
+                        <button type="button" onClick={applyTransformToAll} className={`text-[10px] px-2 py-0.5 rounded-[6px] ${theme.btnBg}`}>
+                          应用全部
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => updateCurrentTransform({ x: 0, y: 0, scale: 1, rotation: 0 })}
+                        className={`text-[10px] px-2 py-0.5 rounded-[6px] ${theme.btnBg}`}
+                      >
+                        铺满
+                      </button>
+                    </div>
+                  }
+                  contentClassName="pt-3 space-y-4"
+                >
+                  <LiquidSegmented
+                    value={style.photoFit}
+                    onChange={(val) => updateStyle('photoFit', val)}
+                    isDark={isDark}
+                    size="xs"
+                    options={[
+                      { value: 'cover', label: '填充比例' },
+                      { value: 'contain', label: '完整原图' },
+                    ]}
+                  />
+
+                  <div>
+                    <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                      <span>图片缩放</span>
+                      <span className="font-mono">{Math.round(currentTransform.scale * 100)}%</span>
+                    </div>
+                    <input type="range" min="0.15" max="2.5" step="0.01" value={currentTransform.scale} onChange={(e) => updateCurrentTransform({ scale: parseFloat(e.target.value) })} className={sliderClass} />
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                      <span>水平偏移</span>
+                      <span className="font-mono">{Math.round(currentTransform.x)}%</span>
+                    </div>
+                    <input type="range" min="-80" max="80" step="1" value={currentTransform.x} onChange={(e) => updateCurrentTransform({ x: parseFloat(e.target.value) })} className={sliderClass} />
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                      <span>垂直偏移</span>
+                      <span className="font-mono">{Math.round(currentTransform.y)}%</span>
+                    </div>
+                    <input type="range" min="-80" max="80" step="1" value={currentTransform.y} onChange={(e) => updateCurrentTransform({ y: parseFloat(e.target.value) })} className={sliderClass} />
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                      <span>旋转角度</span>
+                      <span className="font-mono">{Math.round(currentTransform.rotation)}°</span>
+                    </div>
+                    <input type="range" min="-45" max="45" step="0.5" value={currentTransform.rotation} onChange={(e) => updateCurrentTransform({ rotation: parseFloat(e.target.value) })} className={sliderClass} />
+                  </div>
+                </CollapsibleSection>
+
+                <CollapsibleSection title="样式与滤镜" isDark={isDark} contentClassName="pt-3 space-y-4">
+                  <div>
+                    <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                      <span>圆角</span>
+                      <span className="font-mono">{style.photoRadius}px</span>
+                    </div>
+                    <input type="range" min="0" max="100" step="1" value={style.photoRadius} onChange={(e) => updateStyle('photoRadius', parseInt(e.target.value))} className={sliderClass} />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                      <span>相框白边</span>
+                      <span className="font-mono">{style.photoBorder}px</span>
+                    </div>
+                    <input type="range" min="0" max="60" step="1" value={style.photoBorder} onChange={(e) => updateStyle('photoBorder', parseInt(e.target.value))} className={sliderClass} />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 text-[11px] cursor-pointer">
+                      <input type="checkbox" checked={style.polaroidBottom} onChange={(e) => updateStyle('polaroidBottom', e.target.checked)} className={`rounded ${theme.checkboxCls}`} />
+                      拍立得宽底边
+                    </label>
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <span>边框色</span>
+                      <GlassColorPicker
+                        value={style.photoBorderColor}
+                        onChange={(val) => updateStyle('photoBorderColor', val)}
+                        isDark={isDark}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                      <span>阴影强度</span>
+                      <span className="font-mono">{Math.round(style.photoShadow * 100)}%</span>
+                    </div>
+                    <input type="range" min="0" max="0.7" step="0.02" value={style.photoShadow} onChange={(e) => updateStyle('photoShadow', parseFloat(e.target.value))} className={sliderClass} />
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                      <span>蒙版压暗</span>
+                      <span className="font-mono">{Math.round(style.photoOverlayOpacity * 100)}%</span>
+                    </div>
+                    <input type="range" min="0" max="0.7" step="0.02" value={style.photoOverlayOpacity} onChange={(e) => updateStyle('photoOverlayOpacity', parseFloat(e.target.value))} className={sliderClass} />
+                  </div>
+
+                  <LiquidChipGrid
+                    columns={4}
+                    value={style.photoFilter}
+                    onChange={(val) => updateStyle('photoFilter', val)}
+                    isDark={isDark}
+                    itemClassName="py-1.5 px-1 text-[11px]"
+                    groupId="cal-photo-filter"
+                    options={PHOTO_FILTERS.map(f => ({ value: f.id, label: f.name }))}
+                  />
+                </CollapsibleSection>
+              </>
+            )}
+
+            {/* --- TAB: 尺寸 --- */}
+            {sidebarTab === 'size' && (
+              <>
+                {calendarMode === 'daily' ? (
+                  <CollapsibleSection title="固定尺寸" isDark={isDark} noDivider contentClassName="pt-3 space-y-1.5">
+                    <div className="flex items-center gap-2 text-xs font-semibold">
+                      <Lock size={14} /> 日历模式已固定尺寸
+                    </div>
+                    <p className="text-sm font-mono font-bold">{DAILY_FIXED_SIZE.mmLabel}</p>
+                    <p className="text-[11px] opacity-60">输出分辨率 {DAILY_FIXED_SIZE.w} × {DAILY_FIXED_SIZE.h} 像素，适合实体打印</p>
+                  </CollapsibleSection>
+                ) : (
+                  <>
+                    <CollapsibleSection title="预设比例" isDark={isDark} noDivider contentClassName="pt-3 space-y-3">
+                      <div className="grid grid-cols-4 gap-2">
+                        {SIZE_PRESETS.map((preset) => {
+                          const isActive = !isCustomSize && sizePresetId === preset.id;
+                          const currentW = isActive ? monthlySize.w : preset.w;
+                          const currentH = isActive ? monthlySize.h : preset.h;
+                          const ratio = currentW / currentH;
+                          const isLandscape = ratio >= 1;
+                          return (
+                            <button
+                              key={preset.id}
+                              onClick={() => handlePresetSize(preset)}
+                              className={`py-2 px-1 rounded-[8px] text-[10px] font-semibold transition-colors flex flex-col items-center justify-center gap-1 min-h-[54px] ${
+                                isActive
+                                  ? theme.activeTab
+                                  : `${theme.btnBg} ${theme.textMain}`
+                              }`}
+                            >
+                              <div className="w-4 h-4 flex items-center justify-center">
+                                <div
+                                  className={`border-2 rounded-[1.5px] ${isActive ? 'border-current' : 'border-current opacity-45'}`}
+                                  style={{ aspectRatio: `${ratio}`, width: isLandscape ? '100%' : 'auto', height: !isLandscape ? '100%' : 'auto' }}
+                                />
+                              </div>
+                              <span className="scale-90 whitespace-nowrap">{preset.ratioLabel}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </CollapsibleSection>
+
+                    <CollapsibleSection
+                      title="自定义比例尺寸"
+                      isDark={isDark}
+                      rightExtra={<span className="text-[10px] opacity-55 tabular-nums">{monthlySize.w} × {monthlySize.h} px</span>}
+                      contentClassName="pt-3 space-y-2.5"
+                    >
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number" min="1" max="6000" value={customRatioW}
+                          onChange={(e) => {
+                            const v = Math.max(1, parseInt(e.target.value) || 1);
+                            setCustomRatioW(v); setIsCustomSize(true); applyCustomRatio(v, customRatioH);
+                          }}
+                          className={`flex-1 h-9 px-2.5 rounded-[10px] ${theme.bgInput} text-xs text-center tabular-nums`}
+                        />
+                        <span className="opacity-50 text-xs">:</span>
+                        <input
+                          type="number" min="1" max="6000" value={customRatioH}
+                          onChange={(e) => {
+                            const v = Math.max(1, parseInt(e.target.value) || 1);
+                            setCustomRatioH(v); setIsCustomSize(true); applyCustomRatio(customRatioW, v);
+                          }}
+                          className={`flex-1 h-9 px-2.5 rounded-[10px] ${theme.bgInput} text-xs text-center tabular-nums`}
+                        />
+                        <button
+                          onClick={() => {
+                            setCustomRatioW(customRatioH); setCustomRatioH(customRatioW);
+                            setMonthlySize(prev => ({ w: prev.h, h: prev.w }));
+                          }}
+                          className={`h-9 px-3 rounded-[10px] ${theme.btnBg} text-xs whitespace-nowrap`}
+                        >
+                          互换
+                        </button>
+                      </div>
+                    </CollapsibleSection>
+                  </>
+                )}
+
+                <CollapsibleSection title="卡片底色与纸纹" isDark={isDark} contentClassName="pt-3 space-y-3">
+                  <div className="grid grid-cols-4 gap-2">
+                    {CARD_BG_SWATCHES.map(sw => (
+                      <button
+                        key={sw.color}
+                        onClick={() => updateStyle('bgColor', sw.color)}
+                        className={`p-1.5 rounded-[8px] flex flex-col items-center gap-1 transition-colors border-[1.5px] ${
+                          style.bgColor.toLowerCase() === sw.color.toLowerCase()
+                            ? (isDark ? 'bg-white/[0.14] border-white/75' : 'bg-black/[0.08] border-[#141416]')
+                            : `border-transparent ${theme.bgItem} hover:opacity-90`
+                        }`}
+                      >
+                        <div className="w-full h-5 rounded-[5px] border border-black/10" style={{ backgroundColor: sw.color }} />
+                        <span className="text-[10px] opacity-75">{sw.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between py-1">
+                    <span className="text-xs">自定义底色</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-mono opacity-60">{style.bgColor.toUpperCase()}</span>
+                      <GlassColorPicker
+                        value={style.bgColor}
+                        onChange={(val) => updateStyle('bgColor', val)}
+                        isDark={isDark}
+                      />
+                    </div>
+                  </div>
+
+                  <LiquidSegmented
+                    value={style.cardTexture}
+                    onChange={(val) => updateStyle('cardTexture', val)}
+                    isDark={isDark}
+                    size="xs"
+                    options={[
+                      { value: 'none', label: '纯色' },
+                      { value: 'paper', label: '棉纸' },
+                      { value: 'dots', label: '点阵' },
+                      { value: 'grid', label: '方格' },
+                      { value: 'kraft', label: '牛皮' },
+                    ]}
+                  />
+                  {style.cardTexture !== 'none' && (
+                    <div className="pt-1">
+                      <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                        <span>纹理强度</span>
+                        <span>{Math.round(style.textureOpacity * 100)}%</span>
+                      </div>
+                      <input type="range" min="0.1" max="1" step="0.05" value={style.textureOpacity} onChange={(e) => updateStyle('textureOpacity', parseFloat(e.target.value))} className={sliderClass} />
+                    </div>
+                  )}
+                </CollapsibleSection>
+
+                <CollapsibleSection title="导出格式" isDark={isDark} contentClassName="pt-3 space-y-2.5">
+                  <LiquidSegmented
+                    value={exportFormat}
+                    onChange={setExportFormat}
+                    isDark={isDark}
+                    size="xs"
+                    options={[
+                      { value: 'image/jpeg', label: 'JPG' },
+                      { value: 'image/png', label: 'PNG' },
+                      { value: 'application/pdf', label: '无损 PDF' },
+                    ]}
+                  />
+                  {exportFormat === 'application/pdf' && (
+                    <p className="text-[10px] opacity-55 leading-relaxed">
+                      采用无损 PNG 嵌入 PDF，单张直接导出；多图可按日期顺序合并为多页 PDF，也可前往「仓库」勾选合并导出。
+                    </p>
+                  )}
+                </CollapsibleSection>
+              </>
+            )}
+
+            {/* --- TAB: 效果 --- */}
+            {sidebarTab === 'art' && (
+              <>
+                <CollapsibleSection
+                  title="ASCII 效果"
+                  isDark={isDark}
+                  defaultOpen={false}
+                  noDivider
+                  contentClassName="pt-3 space-y-4"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => updateAsciiCard('enabled', !asciiCard.enabled)}
+                      className={`flex-1 h-8 rounded-[10px] text-[11px] font-semibold transition-colors border ${
+                        asciiCard.enabled
+                          ? theme.activeTab
+                          : `${theme.border} ${theme.btnBg}`
+                      }`}
+                    >
+                      {asciiCard.enabled ? '已开启 ASCII 效果' : '开启 ASCII 效果'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => patchAsciiCard(randomizeAsciiCardSettings(asciiCard))}
+                      className={`h-8 px-2.5 rounded-[10px] text-[11px] inline-flex items-center gap-1 border ${theme.border} ${theme.btnBg}`}
+                      title="随机生成一组 ASCII 参数"
+                    >
+                      <RefreshCw size={12} /> 随机
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => patchAsciiCard({ ...DEFAULT_ASCII_CARD_SETTINGS, enabled: asciiCard.enabled })}
+                      disabled={!asciiCard.enabled}
+                      className={`h-8 px-2.5 rounded-[10px] text-[11px] border disabled:opacity-40 disabled:pointer-events-none ${theme.border} ${theme.btnBg}`}
+                      title="重置为默认参数"
+                    >
+                      重置
+                    </button>
+                  </div>
+
+                  <div
+                    aria-disabled={!asciiCard.enabled}
+                    className={`space-y-4 transition-all duration-200 ${
+                      asciiCard.enabled ? '' : 'opacity-40 grayscale pointer-events-none select-none'
+                    }`}
+                  >
+                    <div>
+                      <div className="mb-1.5">
+                        <span className="text-[11px] opacity-65">字符预设</span>
+                      </div>
+                      <div className="grid grid-cols-6 gap-1">
+                        {ASCII_CARD_PRESETS.map(p => {
+                          const active = asciiCard.activePreset === p.name;
+                          return (
+                            <button
+                              key={p.name}
+                              type="button"
+                              disabled={!asciiCard.enabled}
+                              onClick={() => patchAsciiCard({ activePreset: p.name, charSet: p.chars })}
+                              className={`py-1.5 px-1 rounded-[8px] text-[10px] border transition-colors truncate ${
+                                active
+                                  ? theme.activeTab
+                                  : `${theme.border} ${theme.btnBg} opacity-80 hover:opacity-100`
+                              }`}
+                              title={p.chars}
+                            >
+                              {p.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-[10px] opacity-70 mb-1.5">
+                        <span>自定义字符集</span>
+                      </div>
+                      <input
+                        type="text"
+                        disabled={!asciiCard.enabled}
+                        value={asciiCard.charSet}
+                        onChange={(e) => patchAsciiCard({ charSet: e.target.value, activePreset: null })}
+                        placeholder="输入字符序列，如  .:-=+*#%@"
+                        className={`w-full h-8 px-2.5 rounded-[8px] text-[11px] font-mono ${theme.bgInput}`}
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-[10px] opacity-70 mb-1.5">
+                        <span>分布模式</span>
+                        <span className="opacity-60">
+                          {ASCII_DISTRIBUTION_OPTIONS.find(o => o.value === asciiCard.distribution)?.info}
+                        </span>
+                      </div>
+                      <LiquidSegmented
+                        value={asciiCard.distribution}
+                        onChange={(val: AsciiDistribution) => updateAsciiCard('distribution', val)}
+                        isDark={isDark}
+                        size="xs"
+                        options={ASCII_DISTRIBUTION_OPTIONS.map(o => ({ value: o.value, label: o.label }))}
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                        <span>字符密度</span>
+                        <span className="font-mono">{asciiCard.density.toFixed(1)}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="2"
+                        max="36"
+                        step="0.5"
+                        disabled={!asciiCard.enabled}
+                        value={asciiCard.density}
+                        onChange={(e) => updateAsciiCard('density', parseFloat(e.target.value))}
+                        className={sliderClass}
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                        <span>字符大小</span>
+                        <span className="font-mono">{asciiCard.fontSize.toFixed(1)}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="4"
+                        max="48"
+                        step="0.5"
+                        disabled={!asciiCard.enabled}
+                        value={asciiCard.fontSize}
+                        onChange={(e) => updateAsciiCard('fontSize', parseFloat(e.target.value))}
+                        className={sliderClass}
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                        <span>对比度</span>
+                        <span className="font-mono">{asciiCard.contrast.toFixed(2)}x</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0.1"
+                        max="6"
+                        step="0.05"
+                        disabled={!asciiCard.enabled}
+                        value={asciiCard.contrast}
+                        onChange={(e) => updateAsciiCard('contrast', parseFloat(e.target.value))}
+                        className={sliderClass}
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                        <span>发光强度</span>
+                        <span className="font-mono">{Math.round(asciiCard.glow)}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="50"
+                        step="1"
+                        disabled={!asciiCard.enabled}
+                        value={asciiCard.glow}
+                        onChange={(e) => updateAsciiCard('glow', parseInt(e.target.value))}
+                        className={sliderClass}
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                        <span>亮度下限</span>
+                        <span className="font-mono">{Math.round(asciiCard.minBrightness * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="0.98"
+                        step="0.01"
+                        disabled={!asciiCard.enabled}
+                        value={asciiCard.minBrightness}
+                        onChange={(e) => {
+                          const v = parseFloat(e.target.value);
+                          patchAsciiCard({
+                            minBrightness: v,
+                            maxBrightness: Math.max(v + 0.02, asciiCard.maxBrightness),
+                          });
+                        }}
+                        className={sliderClass}
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                        <span>亮度上限</span>
+                        <span className="font-mono">{Math.round(asciiCard.maxBrightness * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0.02"
+                        max="1"
+                        step="0.01"
+                        disabled={!asciiCard.enabled}
+                        value={asciiCard.maxBrightness}
+                        onChange={(e) => {
+                          const v = parseFloat(e.target.value);
+                          patchAsciiCard({
+                            maxBrightness: v,
+                            minBrightness: Math.min(asciiCard.minBrightness, v - 0.02),
+                          });
+                        }}
+                        className={sliderClass}
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                        <span>字符不透明度</span>
+                        <span className="font-mono">{Math.round(asciiCard.opacity * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="1"
+                        step="0.02"
+                        disabled={!asciiCard.enabled}
+                        value={asciiCard.opacity}
+                        onChange={(e) => updateAsciiCard('opacity', parseFloat(e.target.value))}
+                        className={sliderClass}
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                        <span>原卡片透明度</span>
+                        <span className="font-mono">{Math.round(asciiCard.bgOpacity * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="1"
+                        step="0.02"
+                        disabled={!asciiCard.enabled}
+                        value={asciiCard.bgOpacity}
+                        onChange={(e) => updateAsciiCard('bgOpacity', parseFloat(e.target.value))}
+                        className={sliderClass}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 text-[11px]">
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          disabled={!asciiCard.enabled}
+                          checked={asciiCard.showSource}
+                          onChange={(e) => updateAsciiCard('showSource', e.target.checked)}
+                          className={`rounded ${theme.checkboxCls}`}
+                        />
+                        <span>显示原卡片</span>
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          disabled={!asciiCard.enabled}
+                          checked={asciiCard.invert}
+                          onChange={(e) => updateAsciiCard('invert', e.target.checked)}
+                          className={`rounded ${theme.checkboxCls}`}
+                        />
+                        <span>反转明暗映射</span>
+                      </label>
+                    </div>
+
+                    <div className={`pt-3 border-t ${theme.border} space-y-4`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] opacity-70">字符着色模式</span>
+                        <div className={asciiCard.useImageColor ? 'opacity-35 pointer-events-none' : ''}>
+                          <GlassColorPicker
+                            value={asciiCard.color}
+                            onChange={(c) => updateAsciiCard('color', c)}
+                            isDark={isDark}
+                          />
+                        </div>
+                      </div>
+                      <LiquidSegmented
+                        value={asciiCard.useImageColor ? 'image' : 'mono'}
+                        onChange={(val: 'image' | 'mono') => updateAsciiCard('useImageColor', val === 'image')}
+                        isDark={isDark}
+                        size="xs"
+                        options={[
+                          { value: 'mono', label: '自定义单色' },
+                          { value: 'image', label: '随卡片取色' },
+                        ]}
+                      />
+                      <div
+                        className={`space-y-4 transition-all ${
+                          asciiCard.useImageColor ? '' : 'opacity-45 pointer-events-none'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                            <span>色彩饱和度</span>
+                            <span className="font-mono">{Math.round(asciiCard.colorSaturation * 100)}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="0"
+                            max="2"
+                            step="0.05"
+                            disabled={!asciiCard.enabled || !asciiCard.useImageColor}
+                            value={asciiCard.colorSaturation}
+                            onChange={(e) => updateAsciiCard('colorSaturation', parseFloat(e.target.value))}
+                            className={sliderClass}
+                          />
+                        </div>
+                        <div>
+                          <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                            <span>色彩不透明度</span>
+                            <span className="font-mono">{Math.round(asciiCard.colorOpacity * 100)}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="0.1"
+                            max="1"
+                            step="0.02"
+                            disabled={!asciiCard.enabled || !asciiCard.useImageColor}
+                            value={asciiCard.colorOpacity}
+                            onChange={(e) => updateAsciiCard('colorOpacity', parseFloat(e.target.value))}
+                            className={sliderClass}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className={`pt-3 border-t ${theme.border} space-y-4`}>
+                      <div className="text-[10px] opacity-60">附加质感（故障 / 网点 / 颗粒 / 扫描线）</div>
+                      <div>
+                        <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                          <span>故障错位</span>
+                          <span className="font-mono">{Math.round(asciiCard.glitchAmount * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min="0"
+                          max="0.8"
+                          step="0.02"
+                          disabled={!asciiCard.enabled}
+                          value={asciiCard.glitchAmount}
+                          onChange={(e) => updateAsciiCard('glitchAmount', parseFloat(e.target.value))}
+                          className={sliderClass}
+                        />
+                      </div>
+
+                      <div
+                        className={`space-y-4 transition-all ${
+                          asciiCard.glitchAmount > 0 ? '' : 'opacity-45 pointer-events-none'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                            <span>故障块大小</span>
+                            <span className="font-mono">{asciiCard.glitchSize}</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="12"
+                            max="100"
+                            step="2"
+                            disabled={!asciiCard.enabled || asciiCard.glitchAmount <= 0}
+                            value={asciiCard.glitchSize}
+                            onChange={(e) => updateAsciiCard('glitchSize', parseInt(e.target.value))}
+                            className={sliderClass}
+                          />
+                        </div>
+                        <div>
+                          <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                            <span>故障种子</span>
+                            <span className="font-mono">{asciiCard.glitchSeed}</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="1"
+                            max="100"
+                            step="1"
+                            disabled={!asciiCard.enabled || asciiCard.glitchAmount <= 0}
+                            value={asciiCard.glitchSeed}
+                            onChange={(e) => updateAsciiCard('glitchSeed', parseInt(e.target.value))}
+                            className={sliderClass}
+                          />
+                        </div>
+                        <label className="flex items-center gap-2 text-[11px] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            disabled={!asciiCard.enabled || asciiCard.glitchAmount <= 0}
+                            checked={asciiCard.glitchInvert}
+                            onChange={(e) => updateAsciiCard('glitchInvert', e.target.checked)}
+                            className={`rounded ${theme.checkboxCls}`}
+                          />
+                          <span>故障块反相</span>
+                        </label>
+                      </div>
+
+                      <div>
+                        <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                          <span>网点半调</span>
+                          <span className="font-mono">{Math.round(asciiCard.halftone * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min="0"
+                          max="1"
+                          step="0.02"
+                          disabled={!asciiCard.enabled}
+                          value={asciiCard.halftone}
+                          onChange={(e) => updateAsciiCard('halftone', parseFloat(e.target.value))}
+                          className={sliderClass}
+                        />
+                      </div>
+
+                      <div>
+                        <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                          <span>噪点颗粒</span>
+                          <span className="font-mono">{Math.round(asciiCard.grain * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min="0"
+                          max="1"
+                          step="0.02"
+                          disabled={!asciiCard.enabled}
+                          value={asciiCard.grain}
+                          onChange={(e) => updateAsciiCard('grain', parseFloat(e.target.value))}
+                          className={sliderClass}
+                        />
+                      </div>
+
+                      <div>
+                        <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                          <span>扫描线</span>
+                          <span className="font-mono">{Math.round(asciiCard.scanlines * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min="0"
+                          max="1"
+                          step="0.02"
+                          disabled={!asciiCard.enabled}
+                          value={asciiCard.scanlines}
+                          onChange={(e) => updateAsciiCard('scanlines', parseFloat(e.target.value))}
+                          className={sliderClass}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </CollapsibleSection>
+
+                <CollapsibleSection title="一键艺术风格" isDark={isDark}>
+                  <div className="grid grid-cols-2 gap-2">
+                    {ART_PRESETS.map(p => (
+                      <button
+                        key={p.id}
+                        onClick={() => handleApplyArtPreset(p)}
+                        className={`p-2.5 rounded-xl border ${theme.border} ${theme.btnBg} text-left transition-all active:scale-95`}
+                      >
+                        <div className="text-xs font-bold">{p.name}</div>
+                        <div className="text-[10px] opacity-55 mt-0.5">{p.desc}</div>
+                      </button>
+                    ))}
+                  </div>
+                </CollapsibleSection>
+
+                <CollapsibleSection title="边缘拼贴造型" isDark={isDark}>
+                  <LiquidChipGrid
+                    columns={3}
+                    value={style.edgeStyle}
+                    onChange={(val) => updateStyle('edgeStyle', val)}
+                    isDark={isDark}
+                    itemClassName="py-2 px-1 text-[11px]"
+                    groupId="cal-edge-style"
+                    options={[
+                      { value: 'normal', label: '常规' },
+                      { value: 'circle', label: '圆形镂空' },
+                      { value: 'torn', label: '四边撕纸' },
+                      { value: 'torn_bottom', label: '底边撕纸' },
+                      { value: 'stamp', label: '邮票锯齿' },
+                      { value: 'film', label: '胶片齿孔' },
+                    ]}
+                  />
+                </CollapsibleSection>
+
+                <CollapsibleSection title="和纸胶带" isDark={isDark} contentClassName="pt-3 space-y-2.5">
+                  <LiquidChipGrid
+                    columns={5}
+                    value={style.tapeStyle}
+                    onChange={(val) => updateStyle('tapeStyle', val)}
+                    isDark={isDark}
+                    itemClassName="py-1.5 px-1 text-[11px]"
+                    groupId="cal-tape-style"
+                    options={[
+                      { value: 'none', label: '无' },
+                      { value: 'top', label: '顶部' },
+                      { value: 'diagonal', label: '对角' },
+                      { value: 'corners', label: '四角' },
+                      { value: 'sides', label: '两侧' },
+                    ]}
+                  />
+                  {style.tapeStyle !== 'none' && (
+                    <div className="flex items-center gap-2 pt-1">
+                      {TAPE_SWATCHES.map(col => (
+                        <button
+                          key={col}
+                          type="button"
+                          onClick={() => updateStyle('tapeColor', col)}
+                          className={`w-7 h-7 rounded-[8px] border-[1.5px] shrink-0 transition-colors ${style.tapeColor === col ? (isDark ? 'border-white ring-1 ring-inset ring-white/50' : 'border-[#141416] ring-1 ring-inset ring-[#141416]/35') : (isDark ? 'border-white/[0.15]' : 'border-black/[0.12]')}`}
+                          style={{ backgroundColor: col }}
+                        />
+                      ))}
+                      <div className={`w-px h-5 mx-0.5 shrink-0 ${isDark ? 'bg-white/15' : 'bg-black/15'}`} />
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <GlassColorPicker
+                          value={style.tapeColor}
+                          onChange={(val) => updateStyle('tapeColor', val)}
+                          isDark={isDark}
+                        />
+                        <span className="text-[10px] opacity-60 whitespace-nowrap">自定义</span>
+                      </div>
+                    </div>
+                  )}
+                </CollapsibleSection>
+
+                <CollapsibleSection title="装饰印章与元素" isDark={isDark} contentClassName="pt-3 space-y-2.5">
+                  <LiquidChipGrid
+                    columns={5}
+                    value={style.stampStyle}
+                    onChange={(val) => updateStyle('stampStyle', val)}
+                    isDark={isDark}
+                    itemClassName="py-1.5 px-1 text-[11px]"
+                    groupId="cal-stamp-style"
+                    options={[
+                      { value: 'none', label: '无' },
+                      { value: 'postmark', label: '邮戳' },
+                      { value: 'paperclip', label: '回形针' },
+                      { value: 'viewfinder', label: '取景框' },
+                      { value: 'star', label: '星芒' },
+                    ]}
+                  />
+                  {style.stampStyle !== 'none' && (
+                    <div className="flex items-center justify-between py-1">
+                      <span className="text-[11px]">装饰颜色</span>
+                      <GlassColorPicker
+                        value={style.stampColor}
+                        onChange={(val) => updateStyle('stampColor', val)}
+                        isDark={isDark}
+                      />
+                    </div>
+                  )}
+                </CollapsibleSection>
+
+                <CollapsibleSection title="氛围光影" isDark={isDark} contentClassName="pt-3 space-y-4">
+                  <LiquidChipGrid
+                    columns={4}
+                    value={style.lightLeak}
+                    onChange={(val) => updateStyle('lightLeak', val)}
+                    isDark={isDark}
+                    itemClassName="py-1.5 px-1 text-[11px]"
+                    groupId="cal-light-leak"
+                    options={[
+                      { value: 'none', label: '无漏光' },
+                      { value: 'warm', label: '暖橙' },
+                      { value: 'crimson', label: '绯红' },
+                      { value: 'lavender', label: '柔紫' },
+                    ]}
+                  />
+                  <div>
+                    <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                      <span>胶片颗粒</span>
+                      <span>{Math.round(style.grain * 100)}%</span>
+                    </div>
+                    <input type="range" min="0" max="0.8" step="0.02" value={style.grain} onChange={(e) => updateStyle('grain', parseFloat(e.target.value))} className={sliderClass} />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[10px] opacity-70 mb-2">
+                      <span>暗角</span>
+                      <span>{Math.round(style.vignette * 100)}%</span>
+                    </div>
+                    <input type="range" min="0" max="0.7" step="0.02" value={style.vignette} onChange={(e) => updateStyle('vignette', parseFloat(e.target.value))} className={sliderClass} />
+                  </div>
+                </CollapsibleSection>
+              </>
+            )}
+          </div>
+        </aside>
+
+        {/* RIGHT PREVIEW */}
+        <main
+          className="flex-1 flex flex-col order-1 lg:order-2 min-h-0 min-w-0 relative rounded-[24px] lg:rounded-none overflow-hidden transition-all items-center"
+          style={glassPreviewStyle(isDark)}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            if (e.dataTransfer.files?.length) processFiles(Array.from(e.dataTransfer.files));
+          }}
+        >
+          {/* Desktop Action Bar + Drag Target Switcher above Preview */}
+          <div className="hidden lg:flex w-full items-center justify-between px-5 pt-4 pb-2 gap-3 shrink-0 z-30">
+            <LiquidSegmented
+              value={dragTarget}
+              onChange={setDragTarget}
+              isDark={isDark}
+              fullWidth={false}
+              size="xs"
+              options={[
+                { value: 'auto', label: '智能拖动' },
+                { value: 'photo', label: '调整图片' },
+                { value: 'calendar', label: calendarMode === 'daily' ? '调整日期' : '调整月历' },
+              ]}
+            />
+
+            {embedded && (
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => { setVaultTab(calendarMode); setIsVaultOpen(true); }}
+                  className={`h-8 px-3 rounded-[8px] font-medium text-xs inline-flex items-center gap-1.5 leading-none ${theme.btnBg}`}
+                  title="打开缓存仓库"
+                >
+                  <Archive size={13} />
+                  <span>仓库</span>
+                  {vaultItems.length > 0 && (
+                    <span className="h-4 min-w-[16px] px-1 text-[10px] font-semibold rounded bg-black/10 dark:bg-white/15 inline-flex items-center justify-center leading-none tabular-nums">
+                      {vaultItems.length}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveCurrentToVault}
+                  disabled={isProcessing}
+                  className={`h-8 px-3 rounded-[8px] font-medium text-xs inline-flex items-center gap-1.5 leading-none disabled:opacity-45 ${theme.btnBg}`}
+                  title="将当前卡片存入仓库"
+                >
+                  <Save size={13} />
+                  <span>存入仓库</span>
+                </button>
+                {images.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={handleBatchSaveToVault}
+                    disabled={isProcessing}
+                    className={`h-8 px-3 rounded-[8px] font-medium text-xs inline-flex items-center gap-1.5 leading-none disabled:opacity-45 ${theme.btnBg}`}
+                    title="将所有已上传卡片存入仓库"
+                  >
+                    <Save size={13} />
+                    <span>批量存入</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleDownloadCurrent}
+                  disabled={isProcessing}
+                  className={`h-8 px-3 rounded-[8px] font-medium text-xs inline-flex items-center gap-1.5 leading-none disabled:opacity-45 ${theme.btnBg}`}
+                >
+                  {isProcessing && !exportProgress ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+                  <span>导出</span>
+                </button>
+                {images.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={handleBatchExport}
+                    disabled={isProcessing}
+                    className={`h-8 px-3.5 rounded-[8px] font-medium text-xs inline-flex items-center gap-1.5 leading-none disabled:opacity-45 ${theme.primaryBtnBg}`}
+                  >
+                    {isProcessing ? <Loader2 size={13} className="animate-spin" /> : exportFormat === 'application/pdf' ? <FileText size={13} /> : <Download size={13} />}
+                    <span>
+                      {isProcessing && exportProgress
+                        ? exportProgress
+                        : exportFormat === 'application/pdf'
+                          ? `PDF (${images.length})`
+                          : `ZIP (${images.length})`}
+                    </span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Mobile Floating Drag Target Switcher */}
+          <div className="lg:hidden absolute top-4 left-1/2 -translate-x-1/2 z-30 shrink-0">
+            <LiquidSegmented
+              value={dragTarget}
+              onChange={setDragTarget}
+              isDark={isDark}
+              fullWidth={false}
+              size="xs"
+              className="backdrop-blur-xl"
+              options={[
+                { value: 'auto', label: '智能拖动' },
+                { value: 'photo', label: '调整图片' },
+                { value: 'calendar', label: calendarMode === 'daily' ? '调整日期' : '调整月历' },
+              ]}
+            />
+          </div>
+
+          <div className="flex-1 w-full min-h-0 relative flex items-center justify-center p-4 pt-16 lg:p-8 lg:pt-2">
+            <div
+              ref={canvasWrapRef}
+              className={`relative group/canvas rounded-xl overflow-hidden ${
+                activeDragLayer
+                  ? 'cursor-grabbing'
+                  : hoveredDay || hoveredPhoto
+                    ? 'cursor-pointer'
+                    : 'cursor-grab'
+              }`}
+              style={{
+                maxHeight: '100%',
+                maxWidth: '100%',
+                aspectRatio: `${canvasSize.w}/${canvasSize.h}`,
+                boxShadow: '0 14px 40px -8px rgba(0, 0, 0, 0.35)',
+                touchAction: 'none',
+              }}
+              onMouseDown={(e) => startDrag(e.clientX, e.clientY)}
+              onMouseMove={(e) => moveDrag(e.clientX, e.clientY)}
+              onMouseUp={(e) => endDrag(e.clientX, e.clientY)}
+              onMouseLeave={() => {
+                setHoveredDay(null);
+                setHoveredPhoto(false);
+                setIsNearCornerActions(false);
+                endDrag();
+              }}
+              onTouchStart={(e) => {
+                if (e.touches.length === 1) startDrag(e.touches[0].clientX, e.touches[0].clientY);
+              }}
+              onTouchMove={(e) => {
+                if (e.touches.length === 1 && activeDragLayer) {
+                  if (e.cancelable) e.preventDefault();
+                  moveDrag(e.touches[0].clientX, e.touches[0].clientY);
+                }
+              }}
+              onTouchEnd={(e) => {
+                const t = e.changedTouches[0];
+                endDrag(t?.clientX, t?.clientY);
+              }}
+              onWheel={handleCanvasWheel}
+            >
+              <canvas
+                ref={canvasRef}
+                width={previewDims.w}
+                height={previewDims.h}
+                className="w-full h-full object-contain block"
+              />
+
+              <div
+                onMouseEnter={() => setIsNearCornerActions(true)}
+                className={`absolute bottom-3 right-3 flex gap-2 z-20 transition-all duration-300 ease-out focus-within:opacity-100 focus-within:pointer-events-auto focus-within:translate-y-0 focus-within:scale-100 ${
+                  isNearCornerActions
+                    ? 'opacity-100 translate-y-0 scale-100 pointer-events-auto'
+                    : 'opacity-0 translate-y-1.5 scale-95 pointer-events-none'
+                }`}
+              >
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (calendarMode === 'daily') {
+                      updateCurrentTransform({ x: 0, y: 0, scale: 1, rotation: 0 });
+                      applyDailyPreset(style.dailyPreset);
+                    } else {
+                      updateCurrentTransform({ x: 0, y: -15, scale: 0.78, rotation: 0 });
+                      setStyle(prev => ({ ...prev, calX: 50, calY: 80, headerScale: 1, bodyScale: 1 }));
+                    }
+                  }}
+                  className="p-2.5 bg-black/50 text-white rounded-full hover:bg-black/70 transition-colors backdrop-blur-sm shadow-lg border border-white/10"
+                  title="重置位置"
+                >
+                  <RefreshCw size={15} />
+                </button>
+                <button
+                  onClick={(e) => { e.stopPropagation(); handleSaveCurrentToVault(); }}
+                  className="p-2.5 bg-black/50 text-white rounded-full hover:bg-black/70 transition-colors backdrop-blur-sm shadow-lg border border-white/10"
+                  title="存入仓库"
+                >
+                  <Save size={15} />
+                </button>
+                <button
+                  onClick={(e) => { e.stopPropagation(); handleDownloadCurrent(); }}
+                  className="p-2.5 bg-black/50 text-white rounded-full hover:bg-black/70 transition-colors backdrop-blur-sm shadow-lg border border-white/10"
+                  title="下载当前"
+                >
+                  <Download size={15} />
+                </button>
+                <button
+                  onClick={(e) => { e.stopPropagation(); handleFullPreview(); }}
+                  className="p-2.5 bg-black/50 text-white rounded-full hover:bg-black/70 transition-colors backdrop-blur-sm shadow-lg border border-white/10"
+                  title="全屏预览"
+                >
+                  <Maximize size={15} />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {images.length > 0 && (
+            <div className={`w-full px-4 py-2.5 border-t ${theme.border} flex items-center gap-2 overflow-x-auto no-scrollbar shrink-0`}>
+              <MotionReorderGroup
+                axis="x"
+                values={images.map(img => img.id)}
+                onReorder={reorderImagesByIds}
+                className="flex items-center gap-2 list-none m-0 p-0"
+              >
+                {images.map((img, idx) => (
+                  <MotionReorderItem
+                    key={img.id}
+                    value={img.id}
+                    layout="position"
+                    transition={{ type: 'spring', stiffness: 340, damping: 33, mass: 0.85 }}
+                    whileDrag={{
+                      scale: 1.07,
+                      y: -2,
+                      boxShadow: '0 10px 24px -4px rgba(0, 0, 0, 0.42)',
+                      zIndex: 30,
+                    }}
+                    whileHover={{ scale: 1.03 }}
+                    whileTap={{ scale: 0.97 }}
+                    onDragStart={() => {
+                      thumbDragHappenedRef.current = false;
+                    }}
+                    onDrag={() => {
+                      thumbDragHappenedRef.current = true;
+                    }}
+                    onDragEnd={() => {
+                      setTimeout(() => {
+                        thumbDragHappenedRef.current = false;
+                      }, 60);
+                    }}
+                    onClick={() => {
+                      if (thumbDragHappenedRef.current) return;
+                      setActiveImageId(img.id);
+                    }}
+                    className={`relative shrink-0 w-12 h-12 rounded-[8px] overflow-hidden border-2 cursor-grab active:cursor-grabbing select-none transition-colors ${
+                      activeImageId === img.id
+                        ? (isDark ? 'border-white shadow-md' : 'border-[#141416] shadow-md')
+                        : 'border-transparent opacity-70 hover:opacity-100'
+                    }`}
+                    title={`${img.name}（可拖拽调换顺序）`}
+                  >
+                    <img src={img.src} alt={img.name} draggable={false} className="w-full h-full object-cover pointer-events-none" />
+                    <span className="pointer-events-none absolute top-0.5 left-0.5 bg-black/65 text-white text-[8px] font-bold font-mono leading-none px-1 py-0.5 rounded-[4px]">
+                      {idx + 1}
+                    </span>
+                    <span className="pointer-events-none absolute bottom-0 inset-x-0 bg-black/65 text-white text-[9px] font-bold font-mono leading-tight py-0.5 text-center">
+                      {calendarMode === 'daily' ? `${img.month}/${img.day}` : `${img.month}月`}{sideSuffix}
+                    </span>
+                  </MotionReorderItem>
+                ))}
+              </MotionReorderGroup>
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                className={`shrink-0 w-12 h-12 rounded-lg border border-dashed ${theme.border} ${theme.btnBg} flex items-center justify-center opacity-70 hover:opacity-100`}
+                title="继续添加图片"
+              >
+                <Upload size={16} />
+              </button>
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+};
+
+export default CalendarEditor;

@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PolaTools</title>
+    <meta name="description" content="PolaTools - 由 CapyPola 打造的玻璃拟态个人小工具与日历编辑集合。" />
+    <meta property="og:title" content="PolaTools" />
+    <meta property="og:description" content="PolaTools - 由 CapyPola 打造的玻璃拟态个人小工具与日历编辑集合。" />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="https://bu.dusays.com/2026/01/06/695cd500a19cc.ico" />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      tailwind.config = {
+        theme: {
+          extend: {
+            fontFamily: {
+              sans: [
+                '-apple-system',
+                'BlinkMacSystemFont',
+                '"SF Pro Display"',
+                '"Plus Jakarta Sans"',
+                '"Noto Sans SC"',
+                '"PingFang SC"',
+                'sans-serif'
+              ]
+            }
+          }
+        }
+      };
+    </script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/aplayer/dist/APlayer.min.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Courier+Prime:ital,wght@0,400;0,700;1,400&family=IBM+Plex+Mono:wght@300;400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Special+Elite&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/aplayer/dist/APlayer.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/meting@2/dist/Meting.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/stackblur-canvas/2.7.0/stackblur.min.js"></script>
+    <style>
+      @font-face {
+        font-family: 'Monsieur La Doulaise';
+        src: url('./fonts/MonsieurLaDoulaise-Regular.woff2') format('woff2'),
+             url('./fonts/MonsieurLaDoulaise-Regular.ttf') format('truetype');
+        font-weight: 400;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: 'UnifrakturMaguntia';
+        src: url('./fonts/UnifrakturMaguntia-Regular.woff2') format('woff2'),
+             url('./fonts/UnifrakturMaguntia-Regular.ttf') format('truetype');
+        font-weight: 400;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: 'Caveat';
+        src: url('./fonts/Caveat-Regular.woff2') format('woff2'),
+             url('./fonts/Caveat-Regular.ttf') format('truetype');
+        font-weight: 400;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: 'Caveat';
+        src: url('./fonts/Caveat-Bold.woff2') format('woff2'),
+             url('./fonts/Caveat-Bold.ttf') format('truetype');
+        font-weight: 700;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: 'Long Cang';
+        src: url('./fonts/LongCang-Regular.woff2') format('woff2'),
+             url('./fonts/LongCang-Regular.ttf') format('truetype');
+        font-weight: 400;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: 'Ma Shan Zheng';
+        src: url('./fonts/MaShanZheng-Regular.woff2') format('woff2'),
+             url('./fonts/MaShanZheng-Regular.ttf') format('truetype');
+        font-weight: 400;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: 'Pacifico';
+        src: url('./fonts/Pacifico-Regular.woff2') format('woff2'),
+             url('./fonts/Pacifico-Regular.ttf') format('truetype');
+        font-weight: 400;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: 'Shadows Into Light';
+        src: url('./fonts/ShadowsIntoLight-Regular.woff2') format('woff2'),
+             url('./fonts/ShadowsIntoLight-Regular.ttf') format('truetype');
+        font-weight: 400;
+        font-style: normal;
+        font-display: block;
+      }
+      html, body, .font-sans {
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Plus Jakarta Sans", "Noto Sans SC", "PingFang SC", sans-serif;
+      }
+      body {
+        background-color: #0f172a;
+        color: #f8fafc;
+        overflow-x: hidden;
+      }
+      ::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+      }
+      ::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: rgba(148, 163, 184, 0.28);
+        border-radius: 999px;
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: rgba(148, 163, 184, 0.48);
+      }
+      .custom-scrollbar::-webkit-scrollbar {
+        width: 5px;
+        height: 5px;
+      }
+      .custom-scrollbar::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      .custom-scrollbar::-webkit-scrollbar-thumb {
+        background: rgba(148, 163, 184, 0.26);
+        border-radius: 999px;
+      }
+      .no-scrollbar::-webkit-scrollbar {
+        display: none;
+      }
+      .no-scrollbar {
+        -ms-overflow-style: none;
+        scrollbar-width: none;
+      }
+      select {
+        appearance: none;
+        -webkit-appearance: none;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+        background-repeat: no-repeat;
+        background-position: right 0.7rem center;
+        padding-right: 2rem;
+      }
+      select option {
+        background-color: #1c1c21;
+        color: #f8fafc;
+      }
+      input[type='range'] {
+        -webkit-appearance: none;
+        appearance: none;
+        display: block;
+        width: 100%;
+        accent-color: #141416;
+        height: 4px !important;
+        min-height: 4px;
+        max-height: 4px;
+        margin: 6px 0 !important;
+        border-radius: 9999px;
+        vertical-align: middle;
+        cursor: pointer;
+      }
+      input[type='range']::-webkit-slider-runnable-track {
+        height: 4px !important;
+        border-radius: 9999px;
+      }
+      input[type='range']::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 12px !important;
+        height: 12px !important;
+        margin-top: -4px !important;
+        border-radius: 9999px;
+        border: 0;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+      }
+      input[type='range']::-moz-range-track {
+        height: 4px !important;
+        border-radius: 9999px;
+      }
+      input[type='range']::-moz-range-thumb {
+        width: 12px !important;
+        height: 12px !important;
+        border-radius: 9999px;
+        border: 0;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+      }
+      input[type='checkbox'] {
+        accent-color: #141416;
+      }
+      input[type='number']::-webkit-inner-spin-button,
+      input[type='number']::-webkit-outer-spin-button {
+        -webkit-appearance: none;
+        margin: 0;
+      }
+      input[type='number'] {
+        -moz-appearance: textfield;
+        appearance: textfield;
+      }
+      @keyframes liquidSquash {
+        0% { transform: scaleY(1); }
+        38% { transform: scaleY(0.86); }
+        72% { transform: scaleY(1.04); }
+        100% { transform: scaleY(1); }
+      }
+      .liquid-pill-anim {
+        animation: liquidSquash 420ms cubic-bezier(0.32, 1.35, 0.4, 1);
+      }
+      .tool-page-enter {
+        animation: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/index.tsx"></script>
+  </body>
+</html>
