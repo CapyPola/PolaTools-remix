@@ -39,7 +39,9 @@ import {
   FileText,
   Bold,
   Italic,
-  Underline
+  Underline,
+  Undo2,
+  Redo2
 } from 'lucide-react';
 import {
   VaultItem,
@@ -152,6 +154,8 @@ interface CalendarImageItem {
   year: number;
   month: number; // 1..12
   day: number; // 1..31
+  isCover?: boolean;
+  customStyle?: Partial<CalendarStyleState>;
   transform: PhotoTransform;
 }
 
@@ -332,8 +336,15 @@ interface CalendarStyleState {
   // Text appearance options (managed in Base -> Color & Display Options)
   textOpacity?: number;
   textSaturation?: number;
-  textGlassBlur?: number;
   autoContrastOverlap?: boolean;
+
+  // Cover content options (monthly mode front & back)
+  coverShowText?: boolean;
+  coverShowYear?: boolean;
+  coverShowMonth?: boolean;
+  coverShowCustomText?: boolean;
+  coverTitle?: string;
+  coverCustomText?: string;
 
   // Card-level ASCII art effect (referenced from ascii.capypola.cn)
   asciiCard?: AsciiCardSettings;
@@ -356,6 +367,59 @@ interface CalendarStyleState {
   holidayIncludeInternational?: boolean;
   showCalendar?: boolean;
 }
+
+const SHARED_BASE_STYLE_KEYS: Array<keyof CalendarStyleState> = [
+  'showCalendar',
+  'layout',
+  'dailyPreset',
+  'lang',
+  'weekStartsMonday',
+  'fontFamily',
+  'align',
+  'textColor',
+  'weekendColor',
+  'accentColor',
+  'calBgColor',
+  'calBgOpacity',
+  'calBgRadius',
+  'showYear',
+  'subtitle',
+  'headerScale',
+  'headerLetterSpacing',
+  'headerLineHeight',
+  'headerBold',
+  'headerItalic',
+  'headerUnderline',
+  'bodyScale',
+  'bodyLetterSpacing',
+  'bodyLineHeight',
+  'bodyBold',
+  'bodyItalic',
+  'bodyUnderline',
+  'calX',
+  'calY',
+  'showWeekdays',
+  'highlightWeekend',
+  'showDivider',
+  'markHolidays',
+  'holidayMarkStyle',
+  'markColor',
+  'customMarkedDates',
+  'excludedHolidayDates',
+  'showHolidayLabels',
+  'showLunarDates',
+  'subLabelFontFamily',
+  'subLabelBold',
+  'subLabelItalic',
+  'subLabelUnderline',
+  'excludedSubLabelDates',
+  'holidayIncludeStatutory',
+  'holidayIncludeTraditional',
+  'holidayIncludeInternational',
+  'textOpacity',
+  'textSaturation',
+  'autoContrastOverlap',
+];
 
 // Fixed Daily Calendar size: 88 x 107 mm (exact ratio at 24px/mm ≈ 610 DPI)
 const DAILY_FIXED_SIZE = { w: 2112, h: 2568, mmLabel: '88 × 107 mm' };
@@ -531,8 +595,13 @@ const DEFAULT_STYLE: CalendarStyleState = {
 
   textOpacity: 1,
   textSaturation: 1,
-  textGlassBlur: 0,
   autoContrastOverlap: false,
+  coverShowText: true,
+  coverShowYear: true,
+  coverShowMonth: false,
+  coverShowCustomText: true,
+  coverTitle: '',
+  coverCustomText: 'TWELVE MOMENTS',
   asciiCard: { ...DEFAULT_ASCII_CARD_SETTINGS },
 
   edgeStyle: 'normal',
@@ -549,368 +618,11 @@ const DEFAULT_STYLE: CalendarStyleState = {
 const DEFAULT_BACK_STYLE: CalendarStyleState = {
   ...DEFAULT_STYLE,
   showCalendar: false,
+  coverShowText: true,
+  coverShowYear: true,
+  coverShowMonth: false,
+  coverShowCustomText: true,
 };
-
-interface ArtPreset {
-  id: string;
-  name: string;
-  desc: string;
-  style: Partial<CalendarStyleState>;
-  photoTransform?: Partial<PhotoTransform>;
-}
-
-const ART_PRESETS: ArtPreset[] = [
-  {
-    id: 'gallery',
-    name: '极简画廊',
-    desc: '留白衬纸 + 刊头衬线',
-    style: {
-      bgColor: '#F7F3EC',
-      cardTexture: 'paper',
-      textureOpacity: 0.4,
-      photoFit: 'cover',
-      photoRadius: 4,
-      photoBorder: 18,
-      photoBorderColor: '#FFFFFF',
-      polaroidBottom: false,
-      photoShadow: 0.16,
-      photoShadowBlur: 32,
-      photoFilter: 'none',
-      photoOverlayOpacity: 0,
-      layout: 'editorial',
-      lang: 'en',
-      fontFamily: FONTS[4].value,
-      textColor: '#262320',
-      weekendColor: '#B55D4C',
-      accentColor: '#B55D4C',
-      calBgOpacity: 0,
-      calX: 50,
-      calY: 80,
-      headerScale: 1,
-      bodyScale: 1,
-      align: 'center',
-      edgeStyle: 'normal',
-      tapeStyle: 'none',
-      stampStyle: 'none',
-      lightLeak: 'none',
-      grain: 0.08,
-      vignette: 0,
-    },
-    photoTransform: { x: 0, y: -15, scale: 0.78, rotation: 0 },
-  },
-  {
-    id: 'journal',
-    name: '复古手账',
-    desc: '撕纸毛边 + 胶带 + 颗粒',
-    style: {
-      bgColor: '#F1E9DA',
-      cardTexture: 'dots',
-      textureOpacity: 0.55,
-      photoFit: 'cover',
-      photoRadius: 0,
-      photoBorder: 14,
-      photoBorderColor: '#FCFBF7',
-      polaroidBottom: false,
-      photoShadow: 0.22,
-      photoShadowBlur: 24,
-      photoFilter: 'vintage',
-      photoOverlayOpacity: 0,
-      layout: 'classic',
-      lang: 'en_short',
-      fontFamily: FONTS[5].value,
-      textColor: '#3A322A',
-      weekendColor: '#B9644C',
-      accentColor: '#A67C52',
-      calBgOpacity: 0,
-      calX: 50,
-      calY: 81,
-      headerScale: 1.05,
-      bodyScale: 1.06,
-      align: 'center',
-      edgeStyle: 'torn',
-      tapeStyle: 'diagonal',
-      tapeColor: '#E8D8BC',
-      stampStyle: 'postmark',
-      stampColor: '#7A5440',
-      lightLeak: 'warm',
-      grain: 0.26,
-      vignette: 0.08,
-    },
-    photoTransform: { x: 0, y: -14, scale: 0.74, rotation: -3 },
-  },
-  {
-    id: 'film35',
-    name: '35mm 胶片',
-    desc: '暗底齿孔 + 打字机等宽',
-    style: {
-      bgColor: '#19191B',
-      cardTexture: 'none',
-      textureOpacity: 0,
-      photoFit: 'cover',
-      photoRadius: 0,
-      photoBorder: 0,
-      polaroidBottom: false,
-      photoShadow: 0.4,
-      photoShadowBlur: 40,
-      photoFilter: 'film',
-      photoOverlayOpacity: 0,
-      layout: 'split',
-      lang: 'num_en',
-      fontFamily: FONTS[0].value,
-      textColor: '#ECEAE4',
-      weekendColor: '#E07A5F',
-      accentColor: '#E07A5F',
-      calBgOpacity: 0,
-      calX: 50,
-      calY: 82,
-      headerScale: 0.96,
-      bodyScale: 0.96,
-      align: 'left',
-      edgeStyle: 'film',
-      tapeStyle: 'none',
-      stampStyle: 'viewfinder',
-      stampColor: '#EAE6DF',
-      lightLeak: 'warm',
-      grain: 0.34,
-      vignette: 0.2,
-    },
-    photoTransform: { x: 0, y: -13, scale: 0.82, rotation: 0 },
-  },
-  {
-    id: 'stamp',
-    name: '邮票明信片',
-    desc: '锯齿邮票边 + 邮戳印章',
-    style: {
-      bgColor: '#FAF5EC',
-      cardTexture: 'paper',
-      textureOpacity: 0.65,
-      photoFit: 'cover',
-      photoRadius: 0,
-      photoBorder: 18,
-      photoBorderColor: '#FFFFFF',
-      polaroidBottom: false,
-      photoShadow: 0.16,
-      photoShadowBlur: 20,
-      photoFilter: 'fade',
-      photoOverlayOpacity: 0,
-      layout: 'boxed',
-      lang: 'en',
-      fontFamily: FONTS[1].value,
-      textColor: '#2B3542',
-      weekendColor: '#A8423F',
-      accentColor: '#3A5A78',
-      calBgOpacity: 0,
-      calX: 50,
-      calY: 81,
-      headerScale: 0.98,
-      bodyScale: 0.96,
-      align: 'center',
-      edgeStyle: 'stamp',
-      tapeStyle: 'none',
-      stampStyle: 'postmark',
-      stampColor: '#9E3E3B',
-      lightLeak: 'none',
-      grain: 0.18,
-      vignette: 0.05,
-    },
-    photoTransform: { x: 0, y: -15, scale: 0.72, rotation: 2 },
-  },
-  {
-    id: 'circle_desk',
-    name: '圆窗台历',
-    desc: '圆形镂空 + 极简白底',
-    style: {
-      bgColor: '#FBFBF9',
-      cardTexture: 'paper',
-      textureOpacity: 0.22,
-      photoFit: 'cover',
-      photoRadius: 0,
-      photoBorder: 0,
-      polaroidBottom: false,
-      photoShadow: 0,
-      photoShadowBlur: 0,
-      photoFilter: 'none',
-      photoOverlayOpacity: 0,
-      fontFamily: FONTS[3].value,
-      textColor: '#1E1E1E',
-      weekendColor: '#B55D4C',
-      accentColor: '#1E1E1E',
-      calBgOpacity: 0,
-      calX: 50,
-      calY: 88,
-      headerScale: 1,
-      bodyScale: 1,
-      headerLetterSpacing: 2,
-      bodyLetterSpacing: 0,
-      dailyPreset: 'center_inline',
-      edgeStyle: 'circle',
-      tapeStyle: 'none',
-      stampStyle: 'none',
-      lightLeak: 'none',
-      grain: 0.06,
-      vignette: 0,
-    },
-    photoTransform: { x: 0, y: -8, scale: 0.82, rotation: 0 },
-  },
-  {
-    id: 'wallpaper',
-    name: '极简壁纸',
-    desc: '全屏照片 + 底部横排日期',
-    style: {
-      bgColor: '#121214',
-      cardTexture: 'none',
-      textureOpacity: 0,
-      photoFit: 'cover',
-      photoRadius: 0,
-      photoBorder: 0,
-      polaroidBottom: false,
-      photoShadow: 0,
-      photoShadowBlur: 0,
-      photoFilter: 'none',
-      photoOverlayOpacity: 0.25,
-      photoOverlayColor: '#000000',
-      layout: 'strip',
-      lang: 'en',
-      fontFamily: FONTS[3].value,
-      textColor: '#FFFFFF',
-      weekendColor: '#F5C1CC',
-      accentColor: '#FFFFFF',
-      calBgOpacity: 0,
-      calX: 50,
-      calY: 88,
-      headerScale: 1,
-      bodyScale: 1,
-      align: 'center',
-      edgeStyle: 'normal',
-      tapeStyle: 'none',
-      stampStyle: 'none',
-      lightLeak: 'none',
-      grain: 0.06,
-      vignette: 0.22,
-      asciiCard: { ...DEFAULT_ASCII_CARD_SETTINGS, enabled: false },
-    },
-    photoTransform: { x: 0, y: 0, scale: 1.0, rotation: 0 },
-  },
-  {
-    id: 'ascii_color',
-    name: 'ASCII 随图字符',
-    desc: '卡片随图取色 ASCII 覆盖',
-    style: {
-      bgColor: '#121316',
-      cardTexture: 'none',
-      textureOpacity: 0,
-      photoFit: 'cover',
-      photoRadius: 8,
-      photoBorder: 0,
-      polaroidBottom: false,
-      photoShadow: 0.24,
-      photoShadowBlur: 28,
-      photoFilter: 'none',
-      photoOverlayOpacity: 0,
-      layout: 'editorial',
-      lang: 'num_en',
-      fontFamily: FONTS[0].value,
-      textColor: '#F4F4F5',
-      weekendColor: '#38BDF8',
-      accentColor: '#38BDF8',
-      calBgOpacity: 0.48,
-      calBgColor: '#0E1015',
-      calBgRadius: 12,
-      calX: 50,
-      calY: 84,
-      headerScale: 1,
-      bodyScale: 1,
-      align: 'center',
-      edgeStyle: 'normal',
-      tapeStyle: 'none',
-      stampStyle: 'viewfinder',
-      stampColor: '#38BDF8',
-      lightLeak: 'none',
-      grain: 0.08,
-      vignette: 0.14,
-      textOpacity: 1,
-      textSaturation: 1.15,
-      textGlassBlur: 8,
-      asciiCard: {
-        ...DEFAULT_ASCII_CARD_SETTINGS,
-        enabled: true,
-        activePreset: '经典',
-        charSet: ' .:-=+*#%@',
-        density: 7.5,
-        fontSize: 8.5,
-        distribution: 'all',
-        contrast: 1.6,
-        minBrightness: 0.15,
-        maxBrightness: 0.95,
-        useImageColor: true,
-        colorSaturation: 1.25,
-        colorOpacity: 1,
-        glow: 6,
-        showSource: true,
-        bgOpacity: 0.72,
-      },
-    },
-    photoTransform: { x: 0, y: -12, scale: 0.82, rotation: 0 },
-  },
-  {
-    id: 'ascii_terminal',
-    name: 'ASCII 荧光终端',
-    desc: '经典荧光字符 + 扫描线',
-    style: {
-      bgColor: '#0B0D10',
-      cardTexture: 'grid',
-      textureOpacity: 0.18,
-      photoFit: 'cover',
-      photoRadius: 4,
-      photoBorder: 0,
-      polaroidBottom: false,
-      photoShadow: 0.28,
-      photoShadowBlur: 32,
-      photoFilter: 'none',
-      photoOverlayOpacity: 0,
-      layout: 'strip',
-      lang: 'en',
-      fontFamily: FONTS[2].value,
-      textColor: '#E2E8F0',
-      weekendColor: '#39FF88',
-      accentColor: '#39FF88',
-      calBgOpacity: 0,
-      calX: 50,
-      calY: 87,
-      headerScale: 1.05,
-      bodyScale: 1,
-      align: 'center',
-      edgeStyle: 'normal',
-      tapeStyle: 'none',
-      stampStyle: 'none',
-      lightLeak: 'none',
-      grain: 0.12,
-      vignette: 0.2,
-      textOpacity: 1,
-      textSaturation: 1.1,
-      textGlassBlur: 0,
-      asciiCard: {
-        ...DEFAULT_ASCII_CARD_SETTINGS,
-        enabled: true,
-        activePreset: '经典',
-        charSet: ' .:-=+*#%@',
-        density: 7,
-        fontSize: 8.5,
-        distribution: 'highlights',
-        contrast: 2.2,
-        minBrightness: 0.45,
-        maxBrightness: 0.95,
-        useImageColor: false,
-        color: '#39FF88',
-        glow: 18,
-        showSource: true,
-        bgOpacity: 0.35,
-        scanlines: 0.25,
-      },
-    },
-    photoTransform: { x: 0, y: -10, scale: 0.84, rotation: 0 },
-  },
-];
 
 // --- CUSTOM GLASS DROPDOWN COMPONENT ---
 // Shared GlassSelect imported from ./GlassSelect
@@ -977,77 +689,7 @@ let activeTextEffectState: {
   accentColor: string;
   textOpacity: number;
   textSaturation: number;
-  textGlassBlur: number;
-  blurredCanvas: HTMLCanvasElement | null;
 } | null = null;
-
-let reusableTextGlassCanvas: HTMLCanvasElement | null = null;
-let reusableBlurCanvas: HTMLCanvasElement | null = null;
-
-const getScratchCanvas = (existing: HTMLCanvasElement | null, w: number, h: number) => {
-  const c = existing || document.createElement('canvas');
-  if (c.width !== w) c.width = w;
-  if (c.height !== h) c.height = h;
-  return c;
-};
-
-const createFrostedBlurCanvas = (srcCanvas: HTMLCanvasElement, blurPx: number): HTMLCanvasElement => {
-  const w = srcCanvas.width;
-  const h = srcCanvas.height;
-  reusableBlurCanvas = getScratchCanvas(reusableBlurCanvas, w, h);
-  const oCtx = reusableBlurCanvas.getContext('2d');
-  if (!oCtx) return srcCanvas;
-
-  oCtx.clearRect(0, 0, w, h);
-  const clampedBlur = Math.max(0.5, blurPx);
-
-  // Prefer native Gaussian blur filter (sharp, silky, scales linearly with slider)
-  const filterCtx = oCtx as CanvasRenderingContext2D & { filter?: string };
-  if (typeof filterCtx.filter === 'string') {
-    oCtx.save();
-    filterCtx.filter = `blur(${clampedBlur.toFixed(1)}px) saturate(1.25)`;
-    const pad = Math.ceil(clampedBlur * 1.6);
-    // Draw slightly overscaled copy first to prevent dark/transparent edge halos from blur sampling outside bounds
-    oCtx.drawImage(srcCanvas, -pad, -pad, w + pad * 2, h + pad * 2);
-    oCtx.restore();
-    return reusableBlurCanvas;
-  }
-
-  // Fallback progressive pyramid downscale + 9-tap blur for older engines without ctx.filter
-  const scale = Math.max(0.06, Math.min(0.6, 1 / (1 + clampedBlur * 0.22)));
-  const sw = Math.max(8, Math.round(w * scale));
-  const sh = Math.max(8, Math.round(h * scale));
-  const small = document.createElement('canvas');
-  small.width = sw;
-  small.height = sh;
-  const sCtx = small.getContext('2d');
-  if (!sCtx) return srcCanvas;
-
-  sCtx.imageSmoothingEnabled = true;
-  sCtx.imageSmoothingQuality = 'high';
-  sCtx.drawImage(srcCanvas, 0, 0, sw, sh);
-
-  oCtx.imageSmoothingEnabled = true;
-  oCtx.imageSmoothingQuality = 'high';
-  const rad = Math.max(1, clampedBlur * 0.45);
-  const taps: Array<[number, number, number]> = [
-    [0, 0, 0.28],
-    [-rad, 0, 0.1],
-    [rad, 0, 0.1],
-    [0, -rad, 0.1],
-    [0, rad, 0.1],
-    [-rad * 0.7, -rad * 0.7, 0.08],
-    [rad * 0.7, -rad * 0.7, 0.08],
-    [-rad * 0.7, rad * 0.7, 0.08],
-    [rad * 0.7, rad * 0.7, 0.08],
-  ];
-  taps.forEach(([ox, oy, alpha]) => {
-    oCtx.globalAlpha = alpha;
-    oCtx.drawImage(small, ox, oy, w, h);
-  });
-  oCtx.globalAlpha = 1;
-  return reusableBlurCanvas;
-};
 
 const drawCalendarBackdrop = (
   ctx: CanvasRenderingContext2D,
@@ -1057,10 +699,7 @@ const drawCalendarBackdrop = (
   h: number,
   radius: number,
   bgColor: string,
-  bgOpacity: number,
-  blurredCanvas: HTMLCanvasElement | null,
-  textGlassBlur: number,
-  u: number
+  bgOpacity: number
 ) => {
   if (bgOpacity <= 0) return;
   ctx.save();
@@ -1068,30 +707,8 @@ const drawCalendarBackdrop = (
   if (ctx.roundRect) ctx.roundRect(x, y, w, h, radius);
   else ctx.rect(x, y, w, h);
   ctx.closePath();
-
-  if (textGlassBlur > 0 && blurredCanvas) {
-    ctx.save();
-    ctx.clip();
-    ctx.drawImage(blurredCanvas, 0, 0, blurredCanvas.width, blurredCanvas.height);
-    // Frosted tint layer on top of blurred backdrop
-    ctx.fillStyle = hexToRgba(bgColor, Math.min(0.88, bgOpacity));
-    ctx.fillRect(x, y, w, h);
-    // Subtle top specular sheen
-    const sheen = ctx.createLinearGradient(x, y, x, y + h);
-    sheen.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
-    sheen.addColorStop(0.5, 'rgba(255, 255, 255, 0.04)');
-    sheen.addColorStop(1, 'rgba(255, 255, 255, 0.10)');
-    ctx.fillStyle = sheen;
-    ctx.fillRect(x, y, w, h);
-    ctx.restore();
-    // Crisp frosted glass border highlight
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-    ctx.lineWidth = Math.max(1, 1.2 * u);
-    ctx.stroke();
-  } else {
-    ctx.fillStyle = hexToRgba(bgColor, bgOpacity);
-    ctx.fill();
-  }
+  ctx.fillStyle = hexToRgba(bgColor, bgOpacity);
+  ctx.fill();
   ctx.restore();
 };
 
@@ -1155,98 +772,6 @@ const drawTrackedText = (
     : eff.accentColor;
   if (typeof ctx.fillStyle === 'string') {
     ctx.fillStyle = currentFill;
-  }
-
-  // Real Frosted Glass effect on calendar text glyphs (visibly scales from 1px -> 36px on both photos & solid cards)
-  if (eff.textGlassBlur > 0 && eff.blurredCanvas) {
-    const fontStr = ctx.font;
-    const sizeMatch = fontStr.match(/(\d+(?:\.\d+)?)px/);
-    const fontPx = sizeMatch ? parseFloat(sizeMatch[1]) : 24;
-    const box = measureTrackedInkBox(ctx, text, spacing);
-    const advW = Math.max(4, box.advanceW);
-    const strength = Math.max(0.05, Math.min(1, eff.textGlassBlur / 36));
-
-    let startX = x;
-    if (align === 'center') startX = x - advW / 2;
-    else if (align === 'right' || align === 'end') startX = x - advW;
-
-    const pad = Math.max(8, Math.ceil(fontPx * 0.3 + eff.textGlassBlur * 0.65 * eff.u));
-    const minRelX = Math.min(0, box.inkLeft);
-    const maxRelX = Math.max(advW, box.inkRight);
-    const asc = Math.max(fontPx * 0.72, box.inkAscent);
-    const desc = Math.max(fontPx * 0.22, box.inkDescent);
-
-    const maskX = Math.floor(startX + minRelX - pad);
-    const maskY = Math.floor(y - asc - pad);
-    const maskW = Math.max(8, Math.ceil(maxRelX - minRelX + pad * 2));
-    const maskH = Math.max(8, Math.ceil(asc + desc + pad * 2));
-
-    reusableTextGlassCanvas = getScratchCanvas(reusableTextGlassCanvas, maskW, maskH);
-    const gCtx = reusableTextGlassCanvas.getContext('2d');
-    if (gCtx) {
-      gCtx.clearRect(0, 0, maskW, maskH);
-      gCtx.save();
-      gCtx.translate(-maskX, -maskY);
-      gCtx.font = fontStr;
-      gCtx.textBaseline = ctx.textBaseline;
-      gCtx.fillStyle = '#FFFFFF';
-      drawTrackedTextRaw(gCtx, text, x, y, spacing, align, false);
-      gCtx.restore();
-
-      // Clip Gaussian-blurred underlying card/photo inside the text glyphs
-      gCtx.save();
-      gCtx.globalCompositeOperation = 'source-in';
-      const srcX = Math.max(0, maskX);
-      const srcY = Math.max(0, maskY);
-      const srcW = Math.min(eff.blurredCanvas.width - srcX, maskW - (srcX - maskX));
-      const srcH = Math.min(eff.blurredCanvas.height - srcY, maskH - (srcY - maskY));
-      if (srcW > 0 && srcH > 0) {
-        gCtx.drawImage(eff.blurredCanvas, srcX, srcY, srcW, srcH, srcX - maskX, srcY - maskY, srcW, srcH);
-      }
-
-      // Apply crystalline frosted sheen & balanced tint so glass reads clearly on both photos and solid paper
-      gCtx.globalCompositeOperation = 'source-atop';
-      const parsedFill = parseColorRgba(currentFill);
-      const sheenGrad = gCtx.createLinearGradient(0, pad * 0.5, 0, maskH - pad * 0.5);
-      const topWhite = 0.28 + strength * 0.34;
-      const botWhite = 0.08 + strength * 0.16;
-      sheenGrad.addColorStop(0, `rgba(255, 255, 255, ${topWhite.toFixed(2)})`);
-      sheenGrad.addColorStop(0.55, `rgba(255, 255, 255, ${(botWhite + 0.05).toFixed(2)})`);
-      sheenGrad.addColorStop(1, `rgba(255, 255, 255, ${botWhite.toFixed(2)})`);
-      gCtx.fillStyle = sheenGrad;
-      gCtx.fillRect(0, 0, maskW, maskH);
-
-      if (parsedFill) {
-        // Blend original text hue strongly at low blur, gradually turning more translucent frosted at high blur
-        const colorMix = 0.55 - strength * 0.3;
-        gCtx.fillStyle = `rgba(${parsedFill.r}, ${parsedFill.g}, ${parsedFill.b}, ${colorMix.toFixed(2)})`;
-        gCtx.fillRect(0, 0, maskW, maskH);
-      }
-      gCtx.restore();
-
-      // Optical frosted diffusion halo around the glyph (scales visibly with slider value)
-      ctx.save();
-      const opticalBlur = Math.max(1, eff.textGlassBlur * 0.32 * eff.u);
-      ctx.shadowColor = `rgba(0, 0, 0, ${(0.18 + strength * 0.14).toFixed(2)})`;
-      ctx.shadowBlur = Math.max(3, 6 * eff.u + eff.textGlassBlur * 0.55 * eff.u);
-      ctx.shadowOffsetY = Math.max(1, (1.5 + strength * 2) * eff.u);
-      if ('filter' in ctx && eff.textGlassBlur >= 2) {
-        ctx.filter = `blur(${(opticalBlur * 0.32).toFixed(2)}px)`;
-      }
-      ctx.drawImage(reusableTextGlassCanvas, maskX, maskY);
-      ctx.restore();
-
-      // Subtle crystalline top/inner edge highlight
-      ctx.save();
-      ctx.strokeStyle = `rgba(255, 255, 255, ${(0.32 + strength * 0.38).toFixed(2)})`;
-      ctx.lineWidth = Math.max(0.75, Math.min(2.2, fontPx * 0.028 * (0.8 + strength * 0.5)));
-      ctx.lineJoin = 'round';
-      drawTrackedTextRaw(ctx, text, x, y, spacing, align, true);
-      ctx.restore();
-
-      ctx.restore();
-      return advW;
-    }
   }
 
   const w = drawTrackedTextRaw(ctx, text, x, y, spacing, align, false);
@@ -2018,6 +1543,144 @@ const drawViewfinderCorners = (
   ctx.restore();
 };
 
+const pickSharedBaseStyle = (src: CalendarStyleState): Partial<CalendarStyleState> => {
+  const out: Partial<CalendarStyleState> = {};
+  SHARED_BASE_STYLE_KEYS.forEach((k) => {
+    const val = src[k];
+    (out as Record<string, unknown>)[k] = Array.isArray(val) ? [...val] : val;
+  });
+  return out;
+};
+
+const resolveCardStyle = (
+  base: CalendarStyleState,
+  item: CalendarImageItem | null,
+  slotMap: Record<string, Partial<CalendarStyleState>>,
+  fallbackSlotKey: string
+): CalendarStyleState => {
+  const patch = item ? item.customStyle : slotMap[fallbackSlotKey];
+  if (!patch) return base;
+  return { ...base, ...patch };
+};
+
+interface EditorSnapshot {
+  calendarMode: VaultKind;
+  activeSide: CardSide;
+  frontStyle: CalendarStyleState;
+  backStyle: CalendarStyleState;
+  frontSlotStyles: Record<string, Partial<CalendarStyleState>>;
+  backSlotStyles: Record<string, Partial<CalendarStyleState>>;
+  frontDefaultIsCover: boolean;
+  backDefaultIsCover: boolean;
+  frontImages: CalendarImageItem[];
+  backImages: CalendarImageItem[];
+  frontActiveImageId: string | null;
+  backActiveImageId: string | null;
+  frontDefaultTransform: PhotoTransform;
+  backDefaultTransform: PhotoTransform;
+  autoIncrementDate: boolean;
+  defaultYear: number;
+  defaultMonth: number;
+  defaultDay: number;
+  sizePresetId: string;
+  monthlySize: { w: number; h: number };
+  customRatioW: number;
+  customRatioH: number;
+  isCustomSize: boolean;
+}
+
+const shallowEqualRecord = (a?: object, b?: object): boolean => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const ka = Object.keys(a) as Array<keyof typeof a>;
+  const kb = Object.keys(b) as Array<keyof typeof b>;
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) {
+    const va = a[k] as unknown;
+    const vb = b[k] as unknown;
+    if (va === vb) continue;
+    if (Array.isArray(va) && Array.isArray(vb)) {
+      if (va.length !== vb.length || va.some((x, idx) => x !== vb[idx])) return false;
+      continue;
+    }
+    if (va && vb && typeof va === 'object' && typeof vb === 'object') {
+      if (!shallowEqualRecord(va as object, vb as object)) return false;
+      continue;
+    }
+    return false;
+  }
+  return true;
+};
+
+const isSameImageList = (a: CalendarImageItem[], b: CalendarImageItem[]): boolean => {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const ia = a[i];
+    const ib = b[i];
+    if (
+      ia.id !== ib.id ||
+      ia.src !== ib.src ||
+      ia.origSrc !== ib.origSrc ||
+      ia.year !== ib.year ||
+      ia.month !== ib.month ||
+      ia.day !== ib.day ||
+      Boolean(ia.isCover) !== Boolean(ib.isCover) ||
+      !shallowEqualRecord(ia.transform, ib.transform) ||
+      !shallowEqualRecord(ia.customStyle, ib.customStyle)
+    ) {
+      return false;
+    }
+  }
+  return true;
+};
+
+const isSameSlotMap = (
+  a: Record<string, Partial<CalendarStyleState>>,
+  b: Record<string, Partial<CalendarStyleState>>
+): boolean => {
+  if (a === b) return true;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) {
+    if (!shallowEqualRecord(a[k], b[k])) return false;
+  }
+  return true;
+};
+
+const isSameEditorSnapshot = (a: EditorSnapshot | null, b: EditorSnapshot | null): boolean => {
+  if (!a || !b) return false;
+  return (
+    a.calendarMode === b.calendarMode &&
+    a.activeSide === b.activeSide &&
+    a.frontDefaultIsCover === b.frontDefaultIsCover &&
+    a.backDefaultIsCover === b.backDefaultIsCover &&
+    a.frontActiveImageId === b.frontActiveImageId &&
+    a.backActiveImageId === b.backActiveImageId &&
+    a.autoIncrementDate === b.autoIncrementDate &&
+    a.defaultYear === b.defaultYear &&
+    a.defaultMonth === b.defaultMonth &&
+    a.defaultDay === b.defaultDay &&
+    a.sizePresetId === b.sizePresetId &&
+    a.monthlySize.w === b.monthlySize.w &&
+    a.monthlySize.h === b.monthlySize.h &&
+    a.customRatioW === b.customRatioW &&
+    a.customRatioH === b.customRatioH &&
+    a.isCustomSize === b.isCustomSize &&
+    shallowEqualRecord(a.frontStyle, b.frontStyle) &&
+    shallowEqualRecord(a.backStyle, b.backStyle) &&
+    isSameSlotMap(a.frontSlotStyles, b.frontSlotStyles) &&
+    isSameSlotMap(a.backSlotStyles, b.backSlotStyles) &&
+    shallowEqualRecord(a.frontDefaultTransform, b.frontDefaultTransform) &&
+    shallowEqualRecord(a.backDefaultTransform, b.backDefaultTransform) &&
+    isSameImageList(a.frontImages, b.frontImages) &&
+    isSameImageList(a.backImages, b.backImages)
+  );
+};
+
+const MAX_UNDO_HISTORY = 50;
+
 const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedded = false }) => {
   const now = new Date();
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('base');
@@ -2025,10 +1688,18 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   const [activeSide, setActiveSide] = useCachedState<CardSide>('calendar:activeSide', 'front');
   const [frontStyle, setFrontStyle] = useCachedState<CalendarStyleState>('calendar:style', DEFAULT_STYLE);
   const [backStyle, setBackStyle] = useCachedState<CalendarStyleState>('calendar:style_back_v2', DEFAULT_BACK_STYLE);
+  const [frontSlotStyles, setFrontSlotStyles] = useState<Record<string, Partial<CalendarStyleState>>>({});
+  const [backSlotStyles, setBackSlotStyles] = useState<Record<string, Partial<CalendarStyleState>>>({});
+  const [frontDefaultIsCover, setFrontDefaultIsCover] = useState<boolean>(false);
+  const [backDefaultIsCover, setBackDefaultIsCover] = useState<boolean>(false);
 
-  const style = activeSide === 'front' ? frontStyle : backStyle;
-  const setStyle: React.Dispatch<React.SetStateAction<CalendarStyleState>> =
+  const sideStyle = activeSide === 'front' ? frontStyle : backStyle;
+  const setSideStyle: React.Dispatch<React.SetStateAction<CalendarStyleState>> =
     activeSide === 'front' ? setFrontStyle : setBackStyle;
+  const slotStyles = activeSide === 'front' ? frontSlotStyles : backSlotStyles;
+  const setSlotStyles = activeSide === 'front' ? setFrontSlotStyles : setBackSlotStyles;
+  const defaultIsCover = activeSide === 'front' ? frontDefaultIsCover : backDefaultIsCover;
+  const setDefaultIsCover = activeSide === 'front' ? setFrontDefaultIsCover : setBackDefaultIsCover;
 
   const [sizePresetId, setSizePresetId] = useState<string>('3:4');
   const [monthlySize, setMonthlySize] = useState<{ w: number; h: number }>({ w: 2400, h: 3200 });
@@ -2058,6 +1729,21 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   const defaultTransform = activeSide === 'front' ? frontDefaultTransform : backDefaultTransform;
   const setDefaultTransform = activeSide === 'front' ? setFrontDefaultTransform : setBackDefaultTransform;
 
+  const activeImage = images.find(img => img.id === activeImageId) || null;
+  const currentYear = activeImage ? activeImage.year : defaultYear;
+  const currentMonth = activeImage ? activeImage.month : defaultMonth;
+  const currentDay = activeImage ? activeImage.day : defaultDay;
+  const currentTransform = activeImage ? activeImage.transform : defaultTransform;
+  const activeCardIsCover = calendarMode === 'monthly'
+    ? (activeImage ? Boolean(activeImage.isCover) : defaultIsCover)
+    : false;
+  const activeSlotKey = `${calendarMode}:${activeCardIsCover ? 'cover' : formatDateKey(calendarMode, currentYear, currentMonth, currentDay)}`;
+
+  const style = useMemo(
+    () => resolveCardStyle(sideStyle, activeImage, slotStyles, activeSlotKey),
+    [sideStyle, activeImage, slotStyles, activeSlotKey]
+  );
+
   const [dragTarget, setDragTarget] = useState<DragTarget>('auto');
   const [activeDragLayer, setActiveDragLayer] = useState<'photo' | 'calendar' | null>(null);
   const [hoveredDay, setHoveredDay] = useState<string | null>(null);
@@ -2078,6 +1764,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
   const [isPreviewVisible, setIsPreviewVisible] = useState<boolean>(false);
   const [fontsVersion, setFontsVersion] = useState(0);
+  const [historyRevision, setHistoryRevision] = useState(0);
 
   // Vault (IndexedDB repository)
   const [vaultItems, setVaultItems] = useState<VaultItem[]>([]);
@@ -2102,6 +1789,13 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   const subLabelHitBoxesRef = useRef<Array<{ dateKey: string; label: string; x: number; y: number; w: number; h: number }>>([]);
   const textLayerCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const allocatedBlobUrlsRef = useRef<Set<string>>(new Set());
+  const historyPastRef = useRef<EditorSnapshot[]>([]);
+  const historyFutureRef = useRef<EditorSnapshot[]>([]);
+  const lastCommittedSnapshotRef = useRef<EditorSnapshot | null>(null);
+  const liveSnapshotRef = useRef<EditorSnapshot | null>(null);
+  const pendingHistoryTimerRef = useRef<number | null>(null);
+  const isRestoringHistoryRef = useRef<boolean>(false);
   const animStateRef = useRef<{
     tx: number;
     ty: number;
@@ -2128,7 +1822,6 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
     calBgRadius: number;
     textOpacity: number;
     textSaturation: number;
-    textGlassBlur: number;
     collageGap: number;
   } | null>(null);
   const prevFrameCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -2142,6 +1835,33 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
     toastTimerRef.current = setTimeout(() => setToastMsg(null), 2400);
   }, []);
 
+  const pruneUnusedBlobUrls = useCallback(() => {
+    const keep = new Set<string>();
+    const collectSnap = (snap: EditorSnapshot | null) => {
+      if (!snap) return;
+      snap.frontImages.forEach(it => {
+        if (it.src?.startsWith('blob:')) keep.add(it.src);
+        if (it.origSrc?.startsWith('blob:')) keep.add(it.origSrc);
+        if (it.previewSrc?.startsWith('blob:')) keep.add(it.previewSrc);
+      });
+      snap.backImages.forEach(it => {
+        if (it.src?.startsWith('blob:')) keep.add(it.src);
+        if (it.origSrc?.startsWith('blob:')) keep.add(it.origSrc);
+        if (it.previewSrc?.startsWith('blob:')) keep.add(it.previewSrc);
+      });
+    };
+    collectSnap(liveSnapshotRef.current);
+    collectSnap(lastCommittedSnapshotRef.current);
+    historyPastRef.current.forEach(collectSnap);
+    historyFutureRef.current.forEach(collectSnap);
+    allocatedBlobUrlsRef.current.forEach(url => {
+      if (!keep.has(url)) {
+        safeRevokeUrl(url);
+        allocatedBlobUrlsRef.current.delete(url);
+      }
+    });
+  }, []);
+
   // Load Vault items & watch webfont readiness
   useEffect(() => {
     getAllVaultItems().then(setVaultItems).catch(() => {});
@@ -2150,14 +1870,205 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
     }
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (pendingHistoryTimerRef.current !== null) {
+        window.clearTimeout(pendingHistoryTimerRef.current);
+      }
+      allocatedBlobUrlsRef.current.forEach(u => safeRevokeUrl(u));
+      allocatedBlobUrlsRef.current.clear();
     };
   }, []);
 
-  const activeImage = images.find(img => img.id === activeImageId) || null;
-  const currentYear = activeImage ? activeImage.year : defaultYear;
-  const currentMonth = activeImage ? activeImage.month : defaultMonth;
-  const currentDay = activeImage ? activeImage.day : defaultDay;
-  const currentTransform = activeImage ? activeImage.transform : defaultTransform;
+  const liveSnapshot = useMemo<EditorSnapshot>(
+    () => ({
+      calendarMode,
+      activeSide,
+      frontStyle,
+      backStyle,
+      frontSlotStyles,
+      backSlotStyles,
+      frontDefaultIsCover,
+      backDefaultIsCover,
+      frontImages,
+      backImages,
+      frontActiveImageId,
+      backActiveImageId,
+      frontDefaultTransform,
+      backDefaultTransform,
+      autoIncrementDate,
+      defaultYear,
+      defaultMonth,
+      defaultDay,
+      sizePresetId,
+      monthlySize,
+      customRatioW,
+      customRatioH,
+      isCustomSize,
+    }),
+    [
+      calendarMode,
+      activeSide,
+      frontStyle,
+      backStyle,
+      frontSlotStyles,
+      backSlotStyles,
+      frontDefaultIsCover,
+      backDefaultIsCover,
+      frontImages,
+      backImages,
+      frontActiveImageId,
+      backActiveImageId,
+      frontDefaultTransform,
+      backDefaultTransform,
+      autoIncrementDate,
+      defaultYear,
+      defaultMonth,
+      defaultDay,
+      sizePresetId,
+      monthlySize,
+      customRatioW,
+      customRatioH,
+      isCustomSize,
+    ]
+  );
+  liveSnapshotRef.current = liveSnapshot;
+
+  const commitHistoryNow = useCallback(() => {
+    if (pendingHistoryTimerRef.current !== null) {
+      window.clearTimeout(pendingHistoryTimerRef.current);
+      pendingHistoryTimerRef.current = null;
+    }
+    const prevCommitted = lastCommittedSnapshotRef.current;
+    const latest = liveSnapshotRef.current;
+    if (!latest) return;
+    if (!prevCommitted) {
+      lastCommittedSnapshotRef.current = latest;
+      return;
+    }
+    if (isSameEditorSnapshot(prevCommitted, latest)) return;
+    const nextPast = [...historyPastRef.current, prevCommitted];
+    historyPastRef.current = nextPast.length > MAX_UNDO_HISTORY
+      ? nextPast.slice(nextPast.length - MAX_UNDO_HISTORY)
+      : nextPast;
+    historyFutureRef.current = [];
+    lastCommittedSnapshotRef.current = latest;
+    pruneUnusedBlobUrls();
+    setHistoryRevision(r => r + 1);
+  }, [pruneUnusedBlobUrls]);
+
+  useEffect(() => {
+    if (!lastCommittedSnapshotRef.current) {
+      lastCommittedSnapshotRef.current = liveSnapshot;
+      return;
+    }
+    if (isRestoringHistoryRef.current) {
+      isRestoringHistoryRef.current = false;
+      lastCommittedSnapshotRef.current = liveSnapshot;
+      return;
+    }
+    if (activeDragLayer !== null) return;
+    if (isSameEditorSnapshot(lastCommittedSnapshotRef.current, liveSnapshot)) return;
+    if (pendingHistoryTimerRef.current !== null) {
+      window.clearTimeout(pendingHistoryTimerRef.current);
+    }
+    pendingHistoryTimerRef.current = window.setTimeout(() => {
+      commitHistoryNow();
+    }, 220);
+    return () => {
+      if (pendingHistoryTimerRef.current !== null) {
+        window.clearTimeout(pendingHistoryTimerRef.current);
+        pendingHistoryTimerRef.current = null;
+      }
+    };
+  }, [liveSnapshot, activeDragLayer, commitHistoryNow]);
+
+  const applyEditorSnapshot = useCallback((snap: EditorSnapshot) => {
+    isRestoringHistoryRef.current = true;
+    setCalendarMode(snap.calendarMode);
+    setActiveSide(snap.activeSide);
+    setFrontStyle(snap.frontStyle);
+    setBackStyle(snap.backStyle);
+    setFrontSlotStyles(snap.frontSlotStyles);
+    setBackSlotStyles(snap.backSlotStyles);
+    setFrontDefaultIsCover(snap.frontDefaultIsCover);
+    setBackDefaultIsCover(snap.backDefaultIsCover);
+    setFrontImages(snap.frontImages);
+    setBackImages(snap.backImages);
+    setFrontActiveImageId(snap.frontActiveImageId);
+    setBackActiveImageId(snap.backActiveImageId);
+    setFrontDefaultTransform(snap.frontDefaultTransform);
+    setBackDefaultTransform(snap.backDefaultTransform);
+    setAutoIncrementDate(snap.autoIncrementDate);
+    setDefaultYear(snap.defaultYear);
+    setDefaultMonth(snap.defaultMonth);
+    setDefaultDay(snap.defaultDay);
+    setSizePresetId(snap.sizePresetId);
+    setMonthlySize(snap.monthlySize);
+    setCustomRatioW(snap.customRatioW);
+    setCustomRatioH(snap.customRatioH);
+    setIsCustomSize(snap.isCustomSize);
+    lastCommittedSnapshotRef.current = snap;
+  }, [setActiveSide, setBackStyle, setCalendarMode, setFrontStyle]);
+
+  const canUndo = historyRevision >= 0 && historyPastRef.current.length > 0;
+  const canRedo = historyRevision >= 0 && historyFutureRef.current.length > 0;
+
+  const handleUndo = useCallback(() => {
+    if (pendingHistoryTimerRef.current !== null) {
+      commitHistoryNow();
+    }
+    if (historyPastRef.current.length === 0) return;
+    const prev = historyPastRef.current.pop()!;
+    const current = lastCommittedSnapshotRef.current ?? liveSnapshotRef.current;
+    if (current) {
+      historyFutureRef.current.push(current);
+    }
+    applyEditorSnapshot(prev);
+    setSubLabelMenu(null);
+    setHistoryRevision(r => r + 1);
+  }, [applyEditorSnapshot, commitHistoryNow]);
+
+  const handleRedo = useCallback(() => {
+    if (pendingHistoryTimerRef.current !== null) {
+      commitHistoryNow();
+    }
+    if (historyFutureRef.current.length === 0) return;
+    const next = historyFutureRef.current.pop()!;
+    const current = lastCommittedSnapshotRef.current ?? liveSnapshotRef.current;
+    if (current) {
+      historyPastRef.current.push(current);
+    }
+    applyEditorSnapshot(next);
+    setSubLabelMenu(null);
+    setHistoryRevision(r => r + 1);
+  }, [applyEditorSnapshot, commitHistoryNow]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (tag === 'TEXTAREA' || target.isContentEditable) return;
+        if (tag === 'INPUT') {
+          const inputType = (target as HTMLInputElement).type;
+          if (!['range', 'checkbox', 'radio', 'button', 'color', 'file'].includes(inputType)) {
+            return;
+          }
+        }
+      }
+      const key = e.key.toLowerCase();
+      if (key === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+      } else if (key === 'y' && !e.shiftKey) {
+        e.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, handleRedo]);
 
   const monthlyVaultItems = useMemo(() => vaultItems.filter(v => v.kind === 'monthly'), [vaultItems]);
   const dailyVaultItems = useMemo(() => vaultItems.filter(v => v.kind === 'daily'), [vaultItems]);
@@ -2216,9 +2127,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
     setCalendarMode(mode);
     setVaultTab(mode);
     if (mode === 'daily') {
-      // Fix size to 88x107mm, default uploaded photo full-bleed cover, clean polaroid-left preset
-      const applyDailyDefaults = (prev: CalendarStyleState): CalendarStyleState => ({
-        ...prev,
+      const dailyPatch: Partial<CalendarStyleState> = {
         photoFit: 'cover',
         photoRadius: 0,
         photoBorder: 0,
@@ -2239,7 +2148,8 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
         calBgOpacity: 0,
         textColor: '#2A2724',
         weekendColor: '#B55D4C',
-      });
+      };
+      const applyDailyDefaults = (prev: CalendarStyleState): CalendarStyleState => ({ ...prev, ...dailyPatch });
       setFrontStyle(applyDailyDefaults);
       setBackStyle(applyDailyDefaults);
       const defaultFitTransform: PhotoTransform = { x: 0, y: 0, scale: 0.86, rotation: 0 };
@@ -2247,6 +2157,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       setBackDefaultTransform(defaultFitTransform);
       setFrontImages(prev => prev.map(item => ({
         ...item,
+        customStyle: item.customStyle ? { ...item.customStyle, dailyPreset: 'polaroid_left', calX: 28, calY: 89 } : undefined,
         transform: {
           x: 0,
           y: 0,
@@ -2256,6 +2167,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       })));
       setBackImages(prev => prev.map(item => ({
         ...item,
+        customStyle: item.customStyle ? { ...item.customStyle, dailyPreset: 'polaroid_left', calX: 28, calY: 89 } : undefined,
         transform: {
           x: 0,
           y: 0,
@@ -2264,9 +2176,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
         },
       })));
     } else {
-      // Restore balanced monthly editorial position
-      const applyMonthlyDefaults = (prev: CalendarStyleState): CalendarStyleState => ({
-        ...prev,
+      const monthlyPatch: Partial<CalendarStyleState> = {
         calX: 50,
         calY: 80,
         headerScale: 1,
@@ -2275,15 +2185,122 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
         bodyScale: 1,
         bodyLetterSpacing: 0,
         bodyLineHeight: 1.45,
-      });
+      };
+      const applyMonthlyDefaults = (prev: CalendarStyleState): CalendarStyleState => ({ ...prev, ...monthlyPatch });
       setFrontStyle(applyMonthlyDefaults);
       setBackStyle(applyMonthlyDefaults);
+      setFrontImages(prev => prev.map(item => ({
+        ...item,
+        customStyle: item.customStyle ? { ...item.customStyle, calX: 50, calY: 80 } : undefined,
+      })));
+      setBackImages(prev => prev.map(item => ({
+        ...item,
+        customStyle: item.customStyle ? { ...item.customStyle, calX: 50, calY: 80 } : undefined,
+      })));
+    }
+  };
+
+  // --- STYLE SCOPING: Base tab -> current card only; Side tabs -> activeSide ---
+  const setBaseStyle = useCallback<React.Dispatch<React.SetStateAction<CalendarStyleState>>>(
+    (action) => {
+      if (activeImageId) {
+        setImages(prev => prev.map(item => {
+          if (item.id !== activeImageId) return item;
+          const curResolved: CalendarStyleState = { ...sideStyle, ...(item.customStyle || {}) };
+          const nextResolved = typeof action === 'function' ? action(curResolved) : action;
+          const nextPatch: Partial<CalendarStyleState> = { ...(item.customStyle || {}) };
+          (Object.keys(nextResolved) as Array<keyof CalendarStyleState>).forEach((k) => {
+            if (nextResolved[k] !== sideStyle[k] || (item.customStyle && k in item.customStyle)) {
+              (nextPatch as Record<string, unknown>)[k] = nextResolved[k];
+            }
+          });
+          return { ...item, customStyle: nextPatch };
+        }));
+      } else {
+        setSlotStyles(prev => {
+          const curPatch = prev[activeSlotKey] || {};
+          const curResolved: CalendarStyleState = { ...sideStyle, ...curPatch };
+          const nextResolved = typeof action === 'function' ? action(curResolved) : action;
+          const nextPatch: Partial<CalendarStyleState> = { ...curPatch };
+          (Object.keys(nextResolved) as Array<keyof CalendarStyleState>).forEach((k) => {
+            if (nextResolved[k] !== sideStyle[k] || k in curPatch) {
+              (nextPatch as Record<string, unknown>)[k] = nextResolved[k];
+            }
+          });
+          return { ...prev, [activeSlotKey]: nextPatch };
+        });
+      }
+    },
+    [activeImageId, activeSlotKey, setImages, setSlotStyles, sideStyle]
+  );
+
+  const updateBaseStyle = <K extends keyof CalendarStyleState>(key: K, val: CalendarStyleState[K]) => {
+    setBaseStyle(prev => ({ ...prev, [key]: val }));
+  };
+
+  const updateSideStyle = <K extends keyof CalendarStyleState>(key: K, val: CalendarStyleState[K]) => {
+    setSideStyle(prev => ({ ...prev, [key]: val }));
+  };
+
+  const applyBaseStyleToAll = () => {
+    const sharedPatch = pickSharedBaseStyle(style);
+    setSideStyle(prev => ({ ...prev, ...sharedPatch }));
+    setImages(prev => prev.map(item => ({
+      ...item,
+      customStyle: item.customStyle ? { ...item.customStyle, ...sharedPatch } : undefined,
+    })));
+    setSlotStyles(prev => {
+      const next: Record<string, Partial<CalendarStyleState>> = {};
+      Object.keys(prev).forEach((k) => {
+        next[k] = { ...prev[k], ...sharedPatch };
+      });
+      return next;
+    });
+    showToast(calendarMode === 'daily' ? '已将当前文本样式应用到所有日期卡片' : '已将当前文本样式应用到所有月份卡片');
+  };
+
+  const toggleCurrentAsCover = () => {
+    if (calendarMode !== 'monthly') return;
+    if (images.length === 0) {
+      setDefaultIsCover(prev => {
+        const next = !prev;
+        showToast(next ? '已切换至封面编辑预览' : '已切换至月份编辑预览');
+        return next;
+      });
+      return;
+    }
+    if (!activeImage) return;
+    if (activeImage.isCover) {
+      setImages(prev => prev.map(it => (it.id === activeImage.id ? { ...it, isCover: false } : it)));
+      showToast('已取消该卡片的封面属性');
+    } else {
+      setImages(prev => {
+        const others = prev.filter(it => it.id !== activeImage.id).map(it => ({ ...it, isCover: false }));
+        const baseY = others[0]?.year ?? activeImage.year ?? defaultYear;
+        const normalizedMonths = autoIncrementDate
+          ? others.map((it, mIdx) => ({
+              ...it,
+              year: baseY + Math.floor(mIdx / 12),
+              month: (mIdx % 12) + 1,
+              day: 1,
+            }))
+          : others;
+        const newCover: CalendarImageItem = {
+          ...activeImage,
+          isCover: true,
+          year: baseY,
+          month: 1,
+          day: 1,
+        };
+        return [newCover, ...normalizedMonths];
+      });
+      showToast('已将当前卡片设为封面并移至开头');
     }
   };
 
   const applyDailyPreset = (preset: DailyPreset) => {
     if (preset === 'polaroid_left') {
-      setStyle(prev => ({
+      setBaseStyle(prev => ({
         ...prev,
         dailyPreset: preset,
         calX: 28,
@@ -2294,7 +2311,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
         bodyLineHeight: 1.35,
       }));
     } else {
-      setStyle(prev => ({
+      setBaseStyle(prev => ({
         ...prev,
         dailyPreset: preset,
         calX: 50,
@@ -2307,17 +2324,13 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
     }
   };
 
-  const updateStyle = <K extends keyof CalendarStyleState>(key: K, val: CalendarStyleState[K]) => {
-    setStyle(prev => ({ ...prev, [key]: val }));
-  };
-
   const asciiCard: AsciiCardSettings = {
     ...DEFAULT_ASCII_CARD_SETTINGS,
-    ...(style.asciiCard || {}),
+    ...(sideStyle.asciiCard || {}),
   };
 
   const updateAsciiCard = <K extends keyof AsciiCardSettings>(key: K, val: AsciiCardSettings[K]) => {
-    setStyle(prev => ({
+    setSideStyle(prev => ({
       ...prev,
       asciiCard: {
         ...DEFAULT_ASCII_CARD_SETTINGS,
@@ -2328,7 +2341,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   };
 
   const patchAsciiCard = (patch: Partial<AsciiCardSettings>) => {
-    setStyle(prev => ({
+    setSideStyle(prev => ({
       ...prev,
       asciiCard: {
         ...DEFAULT_ASCII_CARD_SETTINGS,
@@ -2385,20 +2398,6 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
     setCurrentDate(next.year, next.month, next.day);
   };
 
-  const handleApplyArtPreset = (preset: ArtPreset) => {
-    setStyle(prev => ({ ...prev, ...preset.style }));
-    if (preset.photoTransform) {
-      const patch = preset.photoTransform;
-      if (activeImageId) {
-        setImages(prev => prev.map(item =>
-          item.id === activeImageId ? { ...item, transform: { ...item.transform, ...patch } } : item
-        ));
-      } else {
-        setDefaultTransform(prev => ({ ...prev, ...patch }));
-      }
-    }
-  };
-
   const handlePresetSize = (preset: SizePreset) => {
     if (calendarMode === 'daily') return;
     setIsCustomSize(false);
@@ -2428,26 +2427,44 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
     }
   };
 
-  // --- BATCH FILE UPLOAD (ORDERED INTO STAGING QUEUE) ---
+  // --- BATCH FILE UPLOAD (MONTHLY MAX 13 PER SIDE WITH COVER AT START) ---
   const processFiles = (fileList: File[]) => {
-    const imageFiles = fileList.filter(f => f.type.startsWith('image/'));
+    let imageFiles = fileList.filter(f => f.type.startsWith('image/'));
     if (imageFiles.length === 0) return;
 
     const existingCount = images.length;
+    let truncatedByLimit = false;
+    if (calendarMode === 'monthly') {
+      const remaining = Math.max(0, 13 - existingCount);
+      if (remaining === 0) {
+        showToast('月历每面最多上传 13 张图片（1 张封面 + 12 个月）');
+        return;
+      }
+      if (imageFiles.length > remaining) {
+        imageFiles = imageFiles.slice(0, remaining);
+        truncatedByLimit = true;
+      }
+    }
+
     const baseYear = existingCount > 0 ? images[existingCount - 1].year : defaultYear;
     const baseMonth = existingCount > 0 ? images[existingCount - 1].month : defaultMonth;
     const baseDay = existingCount > 0 ? images[existingCount - 1].day : defaultDay;
-    const isCollage = (style.photoLayoutMode ?? 'single') === 'collage';
+    const isCollage = (sideStyle.photoLayoutMode ?? 'single') === 'collage';
 
     Promise.all(
       imageFiles.map(async (file, idx): Promise<CalendarImageItem | null> => {
         const origSrc = URL.createObjectURL(file);
+        allocatedBlobUrlsRef.current.add(origSrc);
         const fullImg = await loadHtmlImage(origSrc);
         if (!fullImg) {
           safeRevokeUrl(origSrc);
+          allocatedBlobUrlsRef.current.delete(origSrc);
           return null;
         }
         const { thumbSrc, previewSrc, previewImg } = await buildThumbAndPreview(fullImg, origSrc);
+        if (previewSrc.startsWith('blob:')) {
+          allocatedBlobUrlsRef.current.add(previewSrc);
+        }
 
         const offset = autoIncrementDate ? (existingCount > 0 ? idx + 1 : idx) : 0;
         let itemYear = baseYear;
@@ -2472,7 +2489,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
               fullImg.naturalHeight,
               canvasSize.w,
               canvasSize.h,
-              style.photoFit,
+              sideStyle.photoFit,
               0.86
             );
 
@@ -2494,18 +2511,60 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           year: itemYear,
           month: itemMonth,
           day: itemDay,
+          isCover: false,
           transform: { x: 0, y: 0, scale: itemScale, rotation: 0 },
         };
       })
     ).then((loaded) => {
       const validItems = loaded.filter((item): item is CalendarImageItem => item !== null);
       if (validItems.length === 0) return;
+
+      let coverCreated = false;
       setImages(prev => {
-        const next = [...prev, ...validItems];
-        if (!activeImageId && validItems[0]) setActiveImageId(validItems[0].id);
-        return next;
+        const capacity = calendarMode === 'monthly' ? Math.max(0, 13 - prev.length) : validItems.length;
+        const accepted = validItems.slice(0, capacity);
+        const combined = [...prev, ...accepted];
+        const hadCover = prev.some(it => it.isCover);
+
+        let arranged: CalendarImageItem[];
+        if (calendarMode === 'monthly' && !hadCover && combined.length === 13) {
+          coverCreated = true;
+          const coverCandidate = prev.length === 0 ? accepted[0] : accepted[accepted.length - 1];
+          const remainingTwelve = combined.filter(it => it.id !== coverCandidate.id);
+          const baseY = remainingTwelve[0]?.year ?? defaultYear;
+          const normalizedMonths = autoIncrementDate
+            ? remainingTwelve.map((it, mIdx) => ({
+                ...it,
+                isCover: false,
+                year: baseY + Math.floor(mIdx / 12),
+                month: (mIdx % 12) + 1,
+                day: 1,
+              }))
+            : remainingTwelve.map(it => ({ ...it, isCover: false }));
+          arranged = [
+            { ...coverCandidate, isCover: true, year: baseY, month: 1, day: 1 },
+            ...normalizedMonths,
+          ];
+        } else {
+          arranged = combined;
+        }
+
+        const withSlots = arranged.map(item => {
+          if (item.customStyle) return item;
+          const key = `${calendarMode}:${item.isCover ? 'cover' : formatDateKey(calendarMode, item.year, item.month, item.day)}`;
+          const savedPatch = slotStyles[key];
+          return savedPatch ? { ...item, customStyle: savedPatch } : item;
+        });
+
+        if (!activeImageId && withSlots[0]) setActiveImageId(withSlots[0].id);
+        return withSlots;
       });
-      if (validItems.length > 1) {
+
+      if (truncatedByLimit) {
+        showToast('月历每面最多 13 张，已自动将超出部分放在开头作为封面');
+      } else if (coverCreated) {
+        showToast('已导入 13 张卡片，多余卡片已自动置于开头作为封面');
+      } else if (validItems.length > 1) {
         showToast(`已导入 ${validItems.length} 张图片到暂存区，可随时拖拽调换顺序`);
       }
     });
@@ -2526,12 +2585,18 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       const [moved] = next.splice(fromIdx, 1);
       next.splice(toIdx, 0, moved);
       if (autoIncrementDate) {
-        const slotDates = prev.map(item => ({ year: item.year, month: item.month, day: item.day }));
+        const slotMeta = prev.map(item => ({
+          year: item.year,
+          month: item.month,
+          day: item.day,
+          isCover: Boolean(item.isCover),
+        }));
         return next.map((item, idx) => ({
           ...item,
-          year: slotDates[idx].year,
-          month: slotDates[idx].month,
-          day: slotDates[idx].day,
+          year: slotMeta[idx].year,
+          month: slotMeta[idx].month,
+          day: slotMeta[idx].day,
+          isCover: slotMeta[idx].isCover,
         }));
       }
       return next;
@@ -2546,12 +2611,18 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
         .filter((item): item is CalendarImageItem => Boolean(item));
       if (next.length !== prev.length) return prev;
       if (autoIncrementDate) {
-        const slotDates = prev.map(item => ({ year: item.year, month: item.month, day: item.day }));
+        const slotMeta = prev.map(item => ({
+          year: item.year,
+          month: item.month,
+          day: item.day,
+          isCover: Boolean(item.isCover),
+        }));
         return next.map((item, idx) => ({
           ...item,
-          year: slotDates[idx].year,
-          month: slotDates[idx].month,
-          day: slotDates[idx].day,
+          year: slotMeta[idx].year,
+          month: slotMeta[idx].month,
+          day: slotMeta[idx].day,
+          isCover: slotMeta[idx].isCover,
         }));
       }
       return next;
@@ -2565,7 +2636,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       return;
     }
     const pal = extractPhotoPalette(srcItem.previewImg || srcItem.img);
-    setStyle(prev => ({
+    setBaseStyle(prev => ({
       ...prev,
       textColor: pal.textColor,
       accentColor: pal.accentColor,
@@ -2577,14 +2648,6 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   const deleteImage = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     setImages(prev => {
-      const target = prev.find(item => item.id === id);
-      if (target) {
-        safeRevokeUrl(target.origSrc);
-        if (target.src !== target.origSrc) safeRevokeUrl(target.src);
-        if (target.previewSrc !== target.src && target.previewSrc !== target.origSrc) {
-          safeRevokeUrl(target.previewSrc);
-        }
-      }
       const next = prev.filter(item => item.id !== id);
       if (activeImageId === id) {
         setActiveImageId(next.length > 0 ? next[0].id : null);
@@ -2598,21 +2661,18 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
     if (ids.length === 0) return;
 
     const updates = new Map<string, Partial<CalendarImageItem>>();
-    const urlsToRevoke: string[] = [];
 
     for (const item of images) {
       if (!(item.id in results)) continue;
       const rect = results[item.id];
 
       if (!rect) {
-        // Restore full uncropped original image
         if (item.cropRect) {
           const origImg = await loadHtmlImage(item.origSrc);
           if (!origImg) continue;
           const { thumbSrc, previewSrc, previewImg } = await buildThumbAndPreview(origImg, item.origSrc);
-          if (item.src !== item.origSrc) urlsToRevoke.push(item.src);
-          if (item.previewSrc !== item.src && item.previewSrc !== item.origSrc && item.previewSrc !== previewSrc) {
-            urlsToRevoke.push(item.previewSrc);
+          if (previewSrc.startsWith('blob:')) {
+            allocatedBlobUrlsRef.current.add(previewSrc);
           }
           updates.set(item.id, {
             src: item.origSrc,
@@ -2626,9 +2686,9 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
             transform: {
               x: 0,
               y: 0,
-              scale: (style.photoLayoutMode ?? 'single') === 'collage'
+              scale: (sideStyle.photoLayoutMode ?? 'single') === 'collage'
                 ? 1
-                : computeAdaptiveFitScale(origImg.naturalWidth, origImg.naturalHeight, canvasSize.w, canvasSize.h, style.photoFit, 0.86),
+                : computeAdaptiveFitScale(origImg.naturalWidth, origImg.naturalHeight, canvasSize.w, canvasSize.h, sideStyle.photoFit, 0.86),
               rotation: 0,
             },
           });
@@ -2636,7 +2696,6 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
         continue;
       }
 
-      // Crop from uncropped original image at full native resolution
       const origImg = await loadHtmlImage(item.origSrc);
       if (!origImg) continue;
       const sx = Math.max(0, Math.round(rect.x * origImg.naturalWidth));
@@ -2660,16 +2719,16 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       if (!croppedBlob) continue;
 
       const croppedSrc = URL.createObjectURL(croppedBlob);
+      allocatedBlobUrlsRef.current.add(croppedSrc);
       const croppedImg = await loadHtmlImage(croppedSrc);
       if (!croppedImg) {
         safeRevokeUrl(croppedSrc);
+        allocatedBlobUrlsRef.current.delete(croppedSrc);
         continue;
       }
       const { thumbSrc, previewSrc, previewImg } = await buildThumbAndPreview(croppedImg, croppedSrc);
-
-      if (item.src !== item.origSrc) urlsToRevoke.push(item.src);
-      if (item.previewSrc !== item.src && item.previewSrc !== item.origSrc) {
-        urlsToRevoke.push(item.previewSrc);
+      if (previewSrc.startsWith('blob:')) {
+        allocatedBlobUrlsRef.current.add(previewSrc);
       }
 
       updates.set(item.id, {
@@ -2684,9 +2743,9 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
         transform: {
           x: 0,
           y: 0,
-          scale: (style.photoLayoutMode ?? 'single') === 'collage'
+          scale: (sideStyle.photoLayoutMode ?? 'single') === 'collage'
             ? 1
-            : computeAdaptiveFitScale(sw, sh, canvasSize.w, canvasSize.h, style.photoFit, 0.86),
+            : computeAdaptiveFitScale(sw, sh, canvasSize.w, canvasSize.h, sideStyle.photoFit, 0.86),
           rotation: 0,
         },
       });
@@ -2694,9 +2753,6 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
 
     if (updates.size > 0) {
       setImages((prev) => prev.map((it) => (updates.has(it.id) ? { ...it, ...updates.get(it.id)! } : it)));
-      window.setTimeout(() => {
-        urlsToRevoke.forEach((u) => safeRevokeUrl(u));
-      }, 400);
       showToast(updates.size > 1 ? `已统一裁切 ${updates.size} 张图片` : '已完成图片裁切');
     }
   };
@@ -2712,9 +2768,10 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       month: number,
       day: number,
       transform: PhotoTransform,
-      options: { highQuality: boolean; showGuides: boolean; styleOverride?: CalendarStyleState; hideCalendarOnly?: boolean }
+      options: { highQuality: boolean; showGuides: boolean; styleOverride?: CalendarStyleState; hideCalendarOnly?: boolean; isCoverOverride?: boolean }
     ) => {
       ((style: CalendarStyleState) => {
+      const isCoverCard = options.isCoverOverride ?? (targetImg ? Boolean(targetImg.isCover) : (calendarMode === 'monthly' && defaultIsCover));
       const u = Math.min(width, height) / 1000;
       ctx.save();
       if (options.highQuality) {
@@ -3272,19 +3329,12 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
 
       const textOpacity = Math.max(0.05, Math.min(1, style.textOpacity ?? 1));
       const textSaturation = Math.max(0, Math.min(2, style.textSaturation ?? 1));
-      const textGlassBlur = Math.max(0, Math.min(36, style.textGlassBlur ?? 0));
-
-      const blurredCanvas = textGlassBlur > 0
-        ? createFrostedBlurCanvas(baseCtx.canvas, textGlassBlur * u)
-        : null;
 
       activeTextEffectState = {
         u,
         accentColor: style.accentColor,
         textOpacity,
         textSaturation,
-        textGlassBlur,
-        blurredCanvas,
       };
       try {
 
@@ -3387,7 +3437,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           if (style.calBgOpacity > 0) {
             const px = 28 * u;
             const py = 20 * u;
-            drawCalendarBackdrop(baseCtx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity, blurredCanvas, textGlassBlur, u);
+            drawCalendarBackdrop(baseCtx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity);
           }
 
           const contentCY = boxTop + (boxH - extraBottomGap) / 2;
@@ -3468,7 +3518,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           if (style.calBgOpacity > 0) {
             const px = 30 * u;
             const py = 18 * u;
-            drawCalendarBackdrop(baseCtx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity, blurredCanvas, textGlassBlur, u);
+            drawCalendarBackdrop(baseCtx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity);
           }
 
           const contentCY = boxTop + (boxH - extraBottomGap) / 2;
@@ -3517,6 +3567,134 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
             drawStyledText(style.subtitle.trim(), boxLeft + boxW / 2, boxTop + boxH - 8 * bSize, bSpacing * 0.6, 'center', style.bodyUnderline);
           }
         }
+      } else if (isCoverCard) {
+        // --- MONTHLY COVER CARD ---
+        if (style.coverShowText === false) {
+          boxW = 0;
+          boxH = 0;
+          boxLeft = calAnchorX;
+          boxTop = calAnchorY;
+        } else {
+          const monthTextCover =
+            style.lang === 'zh'
+              ? `${month}月`
+              : style.lang === 'num_en'
+                ? `${String(month).padStart(2, '0')} · ${MONTHS_EN[month - 1]}`
+                : style.lang === 'en_short'
+                  ? MONTHS_EN_SHORT[month - 1]
+                  : MONTHS_EN[month - 1];
+          const yearStr = style.coverShowYear !== false ? String(year) : '';
+          const monthStr = style.coverShowMonth ? monthTextCover : '';
+          const titleStr = (style.coverTitle ?? '').trim();
+          const customStr = style.coverShowCustomText !== false ? (style.coverCustomText ?? 'TWELVE MOMENTS').trim() : '';
+          const subStr = style.subtitle.trim();
+
+          const lines: Array<{
+            text: string;
+            font: string;
+            color: string;
+            spacing: number;
+            lineH: number;
+            underline?: boolean;
+          }> = [];
+
+          if (yearStr) {
+            lines.push({
+              text: yearStr,
+              font: mkFont(Math.round(78 * hSize), font, 700, style.headerBold, style.headerItalic),
+              color: style.accentColor,
+              spacing: hSpacing + 4 * u,
+              lineH: Math.round(84 * hSize * hLH),
+              underline: style.headerUnderline,
+            });
+          }
+          if (titleStr) {
+            lines.push({
+              text: titleStr,
+              font: mkFont(Math.round(38 * hSize), font, 700, style.headerBold, style.headerItalic),
+              color: style.textColor,
+              spacing: hSpacing,
+              lineH: Math.round(46 * hSize * hLH),
+              underline: style.headerUnderline,
+            });
+          }
+          if (monthStr) {
+            lines.push({
+              text: monthStr,
+              font: mkFont(Math.round(28 * hSize), font, 600, style.headerBold, style.headerItalic),
+              color: style.textColor,
+              spacing: hSpacing * 0.7,
+              lineH: Math.round(36 * hSize * hLH),
+              underline: style.headerUnderline,
+            });
+          }
+          if (customStr) {
+            lines.push({
+              text: customStr,
+              font: mkFont(Math.round(20 * bSize), font, 500, style.bodyBold, style.bodyItalic),
+              color: style.textColor,
+              spacing: bSpacing + 2 * u,
+              lineH: Math.round(28 * bSize * bLH),
+              underline: style.bodyUnderline,
+            });
+          }
+          if (subStr) {
+            lines.push({
+              text: subStr,
+              font: mkFont(Math.round(16 * bSize), font, 400, style.bodyBold, style.bodyItalic),
+              color: hexToRgba(style.textColor, 0.78),
+              spacing: bSpacing * 0.5,
+              lineH: Math.round(24 * bSize * bLH),
+              underline: style.bodyUnderline,
+            });
+          }
+
+          if (lines.length === 0) {
+            boxW = 0;
+            boxH = 0;
+            boxLeft = calAnchorX;
+            boxTop = calAnchorY;
+          } else {
+            let maxLineW = 0;
+            lines.forEach((ln) => {
+              ctx.font = ln.font;
+              maxLineW = Math.max(maxLineW, measureTrackedText(ctx, ln.text, ln.spacing));
+            });
+            const hasDiv = Boolean(style.showDivider && lines.length >= 2);
+            const divH = hasDiv ? 18 * u : 0;
+            const totalH = lines.reduce((acc, ln) => acc + ln.lineH, 0) + divH;
+            boxW = Math.min(width * 0.88, Math.max(220 * u, maxLineW + 24 * u));
+            boxH = totalH;
+            boxLeft = calAnchorX - boxW / 2;
+            boxTop = calAnchorY - boxH / 2;
+
+            if (style.calBgOpacity > 0) {
+              const px = 30 * u;
+              const py = 24 * u;
+              drawCalendarBackdrop(baseCtx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity);
+            }
+
+            const tx = style.align === 'left' ? boxLeft : style.align === 'right' ? boxLeft + boxW : calAnchorX;
+            let cy = boxTop;
+            lines.forEach((ln, idx) => {
+              ctx.fillStyle = ln.color;
+              ctx.font = ln.font;
+              drawStyledText(ln.text, tx, cy + ln.lineH * 0.5, ln.spacing, style.align, ln.underline);
+              cy += ln.lineH;
+              if (hasDiv && idx === 0) {
+                const divW = Math.min(boxW * 0.55, 220 * u);
+                const divX1 = style.align === 'left' ? boxLeft : style.align === 'right' ? boxLeft + boxW - divW : calAnchorX - divW / 2;
+                ctx.strokeStyle = hexToRgba(style.textColor, 0.25);
+                ctx.lineWidth = Math.max(1, 1.5 * u);
+                ctx.beginPath();
+                ctx.moveTo(divX1, cy + divH * 0.5);
+                ctx.lineTo(divX1 + divW, cy + divH * 0.5);
+                ctx.stroke();
+                cy += divH;
+              }
+            });
+          }
+        }
       } else {
         // --- MONTHLY MODE (Independent Title & Body Size, Letter Spacing, Line Height) ---
         const { rows, daysInMonth } = getCalendarMatrix(year, month, style.weekStartsMonday);
@@ -3548,7 +3726,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           if (style.calBgOpacity > 0) {
             const px = 28 * u;
             const py = 22 * u;
-            drawCalendarBackdrop(baseCtx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity, blurredCanvas, textGlassBlur, u);
+            drawCalendarBackdrop(baseCtx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity);
           }
 
           const tx = style.align === 'left' ? boxLeft : style.align === 'right' ? boxLeft + boxW : calAnchorX;
@@ -3617,24 +3795,32 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           if (style.calBgOpacity > 0) {
             const px = 28 * u;
             const py = 22 * u;
-            drawCalendarBackdrop(baseCtx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity, blurredCanvas, textGlassBlur, u);
+            drawCalendarBackdrop(baseCtx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity);
           }
 
           const leftW = boxW * 0.3;
           const rightLeft = boxLeft + boxW * 0.36;
           const rightW = boxW * 0.64;
+          const dividerX = boxLeft + leftW + 12 * u;
+          const leftIntervalStart = boxLeft;
+          const leftIntervalEnd = style.showDivider ? dividerX - 10 * u : rightLeft - 12 * u;
+          const leftAlignX = style.align === 'right'
+            ? leftIntervalEnd
+            : style.align === 'center'
+              ? (leftIntervalStart + leftIntervalEnd) / 2
+              : leftIntervalStart;
 
           ctx.fillStyle = style.accentColor;
           ctx.font = mkFont(Math.round(86 * hSize), font, 700, style.headerBold, style.headerItalic);
-          drawStyledText(monthNumStr, boxLeft, calAnchorY - 14 * hSize * hLH, hSpacing, 'left', style.headerUnderline);
+          drawStyledText(monthNumStr, leftAlignX, calAnchorY - 14 * hSize * hLH, hSpacing, style.align, style.headerUnderline);
 
           ctx.fillStyle = style.textColor;
           ctx.font = mkFont(Math.round(20 * hSize), font, 600, style.headerBold, style.headerItalic);
-          drawStyledText(style.lang === 'zh' ? `${month}月` : MONTHS_EN_SHORT[month - 1], boxLeft + 4 * u, calAnchorY + 30 * hSize * hLH, hSpacing * 0.6, 'left', style.headerUnderline);
+          drawStyledText(style.lang === 'zh' ? `${month}月` : MONTHS_EN_SHORT[month - 1], leftAlignX, calAnchorY + 30 * hSize * hLH, hSpacing * 0.6, style.align, style.headerUnderline);
           if (style.showYear) {
             ctx.fillStyle = hexToRgba(style.textColor, 0.58);
             ctx.font = mkFont(Math.round(16 * hSize), font, 400, style.headerBold, style.headerItalic);
-            drawStyledText(String(year), boxLeft + 4 * u, calAnchorY + 52 * hSize * hLH, hSpacing * 0.4, 'left', style.headerUnderline);
+            drawStyledText(String(year), leftAlignX, calAnchorY + 52 * hSize * hLH, hSpacing * 0.4, style.align, style.headerUnderline);
           }
 
           if (style.showDivider) {
@@ -3709,7 +3895,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           if (style.calBgOpacity > 0) {
             const px = 28 * u;
             const py = 22 * u;
-            drawCalendarBackdrop(baseCtx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity, blurredCanvas, textGlassBlur, u);
+            drawCalendarBackdrop(baseCtx, boxLeft - px, boxTop - py, boxW + px * 2, boxH + py * 2, style.calBgRadius * u, style.calBgColor, style.calBgOpacity);
           }
 
           let cursorY = boxTop;
@@ -3827,13 +4013,13 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       }
 
       if (!options.highQuality) {
-        calBoundsRef.current = { x: boxLeft, y: boxTop, w: boxW, h: boxH };
+        calBoundsRef.current = boxW > 0 && boxH > 0 ? { x: boxLeft, y: boxTop, w: boxW, h: boxH } : null;
       }
 
       ctx.restore();
       ctx = baseCtx;
 
-      if (textLayerCanvas) {
+      if (textLayerCanvas && boxW > 0 && boxH > 0) {
         compositeWithOverlapContrast(baseCtx, textLayerCanvas, width, height, {
           x: boxLeft - 48 * u,
           y: boxTop - 48 * u,
@@ -3842,7 +4028,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
         });
       }
 
-      if (options.showGuides && activeDragLayer === 'calendar') {
+      if (options.showGuides && activeDragLayer === 'calendar' && boxW > 0 && boxH > 0) {
         baseCtx.save();
         baseCtx.strokeStyle = 'rgba(130, 180, 255, 0.9)';
         baseCtx.lineWidth = 2.5 * u;
@@ -3881,7 +4067,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       ctx.restore();
       })(options.styleOverride ?? style);
     },
-    [style, calendarMode, noiseCanvas, activeDragLayer, images, defaultTransform]
+    [style, calendarMode, defaultIsCover, noiseCanvas, activeDragLayer, images, defaultTransform]
   );
 
   // Smooth live preview render (numeric easing + discrete crossfade; direct canvas drags stay 1:1)
@@ -3895,6 +4081,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       activeImage?.id ?? 'none',
       calendarMode,
       activeSide,
+      activeCardIsCover ? 'cov1' : 'cov0',
       currentYear,
       currentMonth,
       currentDay,
@@ -3910,6 +4097,12 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       style.layout,
       style.dailyPreset,
       style.showCalendar !== false ? '1' : '0',
+      style.coverShowText !== false ? 'ct1' : 'ct0',
+      style.coverShowYear !== false ? 'cy1' : 'cy0',
+      style.coverShowMonth ? 'cm1' : 'cm0',
+      style.coverShowCustomText !== false ? 'cc1' : 'cc0',
+      style.coverTitle ?? '',
+      style.coverCustomText ?? '',
       style.markHolidays ? 'mh1' : 'mh0',
       style.markColor,
       style.showHolidayLabels ? 'hl1' : 'hl0',
@@ -3973,7 +4166,6 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       calBgRadius: style.calBgRadius,
       textOpacity: style.textOpacity ?? 1,
       textSaturation: style.textSaturation ?? 1,
-      textGlassBlur: style.textGlassBlur ?? 0,
       collageGap: style.collageGap ?? 10,
     };
 
@@ -4084,7 +4276,6 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
         calBgRadius: anim.calBgRadius,
         textOpacity: anim.textOpacity,
         textSaturation: anim.textSaturation,
-        textGlassBlur: anim.textGlassBlur,
         collageGap: anim.collageGap,
       };
 
@@ -4098,7 +4289,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
         currentMonth,
         currentDay,
         animTransform,
-        { highQuality: false, showGuides: true, styleOverride: animStyle }
+        { highQuality: false, showGuides: true, styleOverride: animStyle, isCoverOverride: activeCardIsCover }
       );
 
       // Blend fading previous frame snapshot for discrete effect / preset / reset transitions
@@ -4128,7 +4319,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       disposed = true;
       window.cancelAnimationFrame(rafId);
     };
-  }, [previewDims, activeImage, activeSide, calendarMode, currentYear, currentMonth, currentDay, currentTransform, renderCalendarToCtx, style, activeDragLayer, fontsVersion]);
+  }, [previewDims, activeImage, activeSide, activeCardIsCover, calendarMode, currentYear, currentMonth, currentDay, currentTransform, renderCalendarToCtx, style, activeDragLayer, fontsVersion]);
 
   // --- DRAG INTERACTION ---
   const toPreviewCoords = (clientX: number, clientY: number) => {
@@ -4200,20 +4391,20 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
 
     if (style.markHolidays && box.isHoliday) {
       if (excludedList.includes(key)) {
-        updateStyle('excludedHolidayDates', excludedList.filter(k => k !== key));
+        updateBaseStyle('excludedHolidayDates', excludedList.filter(k => k !== key));
         showToast(`已恢复标记：${key}`);
       } else {
-        updateStyle('excludedHolidayDates', [...excludedList, key]);
+        updateBaseStyle('excludedHolidayDates', [...excludedList, key]);
         showToast(`已取消节假日标记：${key}`);
       }
       return;
     }
 
     if (customList.includes(key)) {
-      updateStyle('customMarkedDates', customList.filter(k => k !== key));
+      updateBaseStyle('customMarkedDates', customList.filter(k => k !== key));
       showToast(`已取消特殊日期：${key}`);
     } else {
-      updateStyle('customMarkedDates', [...customList, key]);
+      updateBaseStyle('customMarkedDates', [...customList, key]);
       showToast(`已标记特殊日期：${key}`);
     }
   };
@@ -4304,7 +4495,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
         updateCurrentTransform({ x: nx, y: ny });
       }
     } else {
-      setStyle(prev => ({
+      setBaseStyle(prev => ({
         ...prev,
         calX: Math.max(5, Math.min(95, dragStartRef.current.startCalX + dxPct)),
         calY: Math.max(5, Math.min(95, dragStartRef.current.startCalY + dyPct)),
@@ -4359,7 +4550,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
     } else if (dragTarget === 'calendar') {
       e.preventDefault();
       const delta = -e.deltaY * 0.0008;
-      setStyle(prev => ({
+      setBaseStyle(prev => ({
         ...prev,
         headerScale: Math.max(0.5, Math.min(2.0, Number((prev.headerScale + delta).toFixed(2)))),
         bodyScale: Math.max(0.5, Math.min(2.0, Number((prev.bodyScale + delta).toFixed(2)))),
@@ -4368,13 +4559,27 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   };
 
   // --- EXPORT & VAULT HELPERS ---
+  const getCardSlotStyle = (
+    item: CalendarImageItem | null,
+    fallbackCover: boolean,
+    y: number,
+    m: number,
+    d: number
+  ): CalendarStyleState => {
+    const isCov = calendarMode === 'monthly' && (item ? Boolean(item.isCover) : fallbackCover);
+    const slotKey = `${calendarMode}:${isCov ? 'cover' : formatDateKey(calendarMode, y, m, d)}`;
+    return resolveCardStyle(sideStyle, item, slotStyles, slotKey);
+  };
+
   const renderCardBlob = async (
     targetImg: CalendarImageItem | null,
     year: number,
     month: number,
     day: number,
     transform: PhotoTransform,
-    overrideFormat?: 'image/jpeg' | 'image/png'
+    overrideFormat?: 'image/jpeg' | 'image/png',
+    styleOverride?: CalendarStyleState,
+    isCoverOverride?: boolean
   ): Promise<{ blob: Blob; thumbDataUrl: string } | null> => {
     const canvas = document.createElement('canvas');
     canvas.width = canvasSize.w;
@@ -4384,6 +4589,8 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
     renderCalendarToCtx(ctx, canvasSize.w, canvasSize.h, targetImg, year, month, day, transform, {
       highQuality: true,
       showGuides: false,
+      styleOverride,
+      isCoverOverride,
     });
 
     // Generate compact thumbnail for vault grid
@@ -4412,7 +4619,9 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   const sortVaultItemsChronologically = (list: VaultItem[]) =>
     [...list].sort((a, b) => {
       if (a.year !== b.year) return a.year - b.year;
-      if (a.month !== b.month) return a.month - b.month;
+      const ma = a.isCover ? 0 : a.month;
+      const mb = b.isCover ? 0 : b.month;
+      if (ma !== mb) return ma - mb;
       const ad = a.day ?? 0;
       const bd = b.day ?? 0;
       if (ad !== bd) return ad - bd;
@@ -4425,16 +4634,27 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
     try {
       const saveMime: 'image/jpeg' | 'image/png' =
         exportFormat === 'image/jpeg' ? 'image/jpeg' : 'image/png';
-      const rendered = await renderCardBlob(activeImage, currentYear, currentMonth, currentDay, currentTransform, saveMime);
+      const cardStyle = getCardSlotStyle(activeImage, activeCardIsCover, currentYear, currentMonth, currentDay);
+      const rendered = await renderCardBlob(
+        activeImage,
+        currentYear,
+        currentMonth,
+        currentDay,
+        currentTransform,
+        saveMime,
+        cardStyle,
+        activeCardIsCover
+      );
       if (rendered) {
         const ext = saveMime === 'image/png' ? 'png' : 'jpg';
-        const dateKey = `${formatDateKey(calendarMode, currentYear, currentMonth, currentDay)}${sideSuffix}`;
+        const dateKey = `${formatDateKey(calendarMode, currentYear, currentMonth, currentDay, activeCardIsCover)}${sideSuffix}`;
         const item: VaultItem = {
           id: `${calendarMode}_${dateKey}`,
           kind: calendarMode,
           year: currentYear,
-          month: currentMonth,
+          month: activeCardIsCover ? 0 : currentMonth,
           day: calendarMode === 'daily' ? currentDay : undefined,
+          isCover: activeCardIsCover || undefined,
           dateKey,
           ext,
           width: canvasSize.w,
@@ -4463,16 +4683,28 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       const ext = saveMime === 'image/png' ? 'png' : 'jpg';
       for (let i = 0; i < images.length; i++) {
         const imgItem = images[i];
+        const isCov = calendarMode === 'monthly' && Boolean(imgItem.isCover);
+        const cardStyle = getCardSlotStyle(imgItem, isCov, imgItem.year, imgItem.month, imgItem.day);
         setExportProgress(`存入 ${i + 1}/${images.length}`);
-        const rendered = await renderCardBlob(imgItem, imgItem.year, imgItem.month, imgItem.day, imgItem.transform, saveMime);
+        const rendered = await renderCardBlob(
+          imgItem,
+          imgItem.year,
+          imgItem.month,
+          imgItem.day,
+          imgItem.transform,
+          saveMime,
+          cardStyle,
+          isCov
+        );
         if (rendered) {
-          const dateKey = `${formatDateKey(calendarMode, imgItem.year, imgItem.month, imgItem.day)}${sideSuffix}`;
+          const dateKey = `${formatDateKey(calendarMode, imgItem.year, imgItem.month, imgItem.day, isCov)}${sideSuffix}`;
           await saveVaultItem({
             id: `${calendarMode}_${dateKey}`,
             kind: calendarMode,
             year: imgItem.year,
-            month: imgItem.month,
+            month: isCov ? 0 : imgItem.month,
             day: calendarMode === 'daily' ? imgItem.day : undefined,
+            isCover: isCov || undefined,
             dateKey,
             ext,
             width: canvasSize.w,
@@ -4496,8 +4728,18 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
     setIsProcessing(true);
     setExportProgress('生成中...');
     try {
-      const dateKey = `${formatDateKey(calendarMode, currentYear, currentMonth, currentDay)}${sideSuffix}`;
-      const rendered = await renderCardBlob(activeImage, currentYear, currentMonth, currentDay, currentTransform);
+      const dateKey = `${formatDateKey(calendarMode, currentYear, currentMonth, currentDay, activeCardIsCover)}${sideSuffix}`;
+      const cardStyle = getCardSlotStyle(activeImage, activeCardIsCover, currentYear, currentMonth, currentDay);
+      const rendered = await renderCardBlob(
+        activeImage,
+        currentYear,
+        currentMonth,
+        currentDay,
+        currentTransform,
+        undefined,
+        cardStyle,
+        activeCardIsCover
+      );
       if (rendered) {
         const ext = exportFormat === 'image/png' ? 'png' : 'jpg';
         const url = URL.createObjectURL(rendered.blob);
@@ -4526,6 +4768,9 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       const zip = new window.JSZip();
       const ext = exportFormat === 'image/png' ? 'png' : 'jpg';
       const sorted = [...images].sort((a, b) => {
+        const ca = calendarMode === 'monthly' && a.isCover ? 1 : 0;
+        const cb = calendarMode === 'monthly' && b.isCover ? 1 : 0;
+        if (ca !== cb) return cb - ca;
         if (a.year !== b.year) return a.year - b.year;
         if (a.month !== b.month) return a.month - b.month;
         return a.day - b.day;
@@ -4534,10 +4779,21 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
 
       for (let i = 0; i < sorted.length; i++) {
         const item = sorted[i];
+        const isCov = calendarMode === 'monthly' && Boolean(item.isCover);
+        const cardStyle = getCardSlotStyle(item, isCov, item.year, item.month, item.day);
         setExportProgress(`${i + 1}/${sorted.length}`);
-        const rendered = await renderCardBlob(item, item.year, item.month, item.day, item.transform);
+        const rendered = await renderCardBlob(
+          item,
+          item.year,
+          item.month,
+          item.day,
+          item.transform,
+          undefined,
+          cardStyle,
+          isCov
+        );
         if (rendered) {
-          const baseKey = `${formatDateKey(calendarMode, item.year, item.month, item.day)}${sideSuffix}`;
+          const baseKey = `${formatDateKey(calendarMode, item.year, item.month, item.day, isCov)}${sideSuffix}`;
           const count = (usedNames.get(baseKey) || 0) + 1;
           usedNames.set(baseKey, count);
           const filename = count > 1 ? `${baseKey}_${count}.${ext}` : `${baseKey}.${ext}`;
@@ -4658,7 +4914,17 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   };
 
   const handleFullPreview = async () => {
-    const rendered = await renderCardBlob(activeImage, currentYear, currentMonth, currentDay, currentTransform, 'image/png');
+    const cardStyle = getCardSlotStyle(activeImage, activeCardIsCover, currentYear, currentMonth, currentDay);
+    const rendered = await renderCardBlob(
+      activeImage,
+      currentYear,
+      currentMonth,
+      currentDay,
+      currentTransform,
+      'image/png',
+      cardStyle,
+      activeCardIsCover
+    );
     if (rendered) {
       const url = URL.createObjectURL(rendered.blob);
       setPreviewSrc(url);
@@ -4992,6 +5258,27 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
 
         <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
           <button
+            type="button"
+            onClick={handleUndo}
+            disabled={!canUndo}
+            className={`h-9 w-9 md:w-auto md:px-2.5 rounded-xl font-medium text-xs border ${theme.border} ${theme.btnBg} inline-flex items-center justify-center gap-1 leading-none disabled:opacity-35 disabled:pointer-events-none transition-all active:scale-95 ${theme.textHighlight}`}
+            title="撤销 (Ctrl/Cmd+Z)"
+          >
+            <Undo2 size={14} />
+            <span className="hidden lg:inline">撤销</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleRedo}
+            disabled={!canRedo}
+            className={`h-9 w-9 md:w-auto md:px-2.5 rounded-xl font-medium text-xs border ${theme.border} ${theme.btnBg} inline-flex items-center justify-center gap-1 leading-none disabled:opacity-35 disabled:pointer-events-none transition-all active:scale-95 ${theme.textHighlight}`}
+            title="重做 (Ctrl/Cmd+Shift+Z)"
+          >
+            <Redo2 size={14} />
+            <span className="hidden lg:inline">重做</span>
+          </button>
+
+          <button
             onClick={() => { setVaultTab(calendarMode); setIsVaultOpen(true); }}
             className={`h-9 px-2.5 md:px-3.5 rounded-xl font-medium text-xs md:text-sm border ${theme.border} ${theme.btnBg} inline-flex items-center gap-1.5 leading-none transition-all active:scale-95 ${theme.textHighlight}`}
             title="打开缓存仓库"
@@ -5094,6 +5381,27 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
             {/* --- TAB: 基础 --- */}
             {sidebarTab === 'base' && (
               <>
+                <div className={`flex items-center justify-between gap-2 px-3 py-2 rounded-[10px] ${theme.bgItem}`}>
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold truncate">
+                      {calendarMode === 'monthly'
+                        ? (activeCardIsCover ? `${currentYear} 封面${sideSuffix}` : `${currentYear}年${currentMonth}月${sideSuffix}`)
+                        : `${currentYear}年${currentMonth}月${currentDay}日${sideSuffix}`}
+                    </div>
+                    <div className="text-[10px] opacity-55">
+                      以下基础设置默认仅修改当前卡片
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={applyBaseStyleToAll}
+                    className={`shrink-0 h-7 px-2.5 rounded-[7px] text-[10px] font-medium transition-colors ${theme.btnBg}`}
+                    title={calendarMode === 'daily' ? '将当前卡片文本、配色与对齐设置同步到本面所有日期' : '将当前卡片文本、配色与对齐设置同步到本面所有月份'}
+                  >
+                    应用全部
+                  </button>
+                </div>
+
                 <CollapsibleSection title="模式与日期" isDark={isDark} noDivider contentClassName="pt-3 space-y-4">
                   <LiquidSegmented
                     value={calendarMode}
@@ -5108,7 +5416,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between">
                       <span className="text-xs opacity-75">
-                        {calendarMode === 'daily' ? '日期设置' : '年月设置'}
+                        {calendarMode === 'daily' ? '日期设置' : activeCardIsCover ? '封面年份' : '年月设置'}
                       </span>
                       <label className="flex items-center gap-1.5 text-[11px] opacity-75 cursor-pointer">
                         <input
@@ -5154,6 +5462,25 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                           <ChevronRight size={16} />
                         </button>
                       </div>
+                    ) : activeCardIsCover ? (
+                      <div className="flex items-center justify-between py-1 gap-2">
+                        <input
+                          type="number"
+                          value={currentYear}
+                          onChange={(e) => setCurrentDate(parseInt(e.target.value) || now.getFullYear(), currentMonth)}
+                          className={`w-24 h-9 text-center rounded-[10px] text-xs font-medium ${theme.bgInput} tabular-nums shrink-0`}
+                        />
+                        <div className={`flex-1 h-9 px-3 rounded-[10px] flex items-center justify-between text-xs font-medium ${theme.bgItem}`}>
+                          <span>当前为封面卡</span>
+                          <button
+                            type="button"
+                            onClick={toggleCurrentAsCover}
+                            className={`px-2 py-0.5 rounded-[6px] text-[10px] ${theme.btnBg}`}
+                          >
+                            转为月份
+                          </button>
+                        </div>
+                      </div>
                     ) : (
                       <div className="flex items-center justify-between py-1 gap-2">
                         <button onClick={() => setCurrentDate(currentYear, currentMonth - 1)} className={`w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0 ${theme.btnBg}`}>
@@ -5196,11 +5523,92 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                     <input
                       type="checkbox"
                       checked={style.showCalendar !== false}
-                      onChange={(e) => updateStyle('showCalendar', e.target.checked)}
+                      onChange={(e) => updateBaseStyle('showCalendar', e.target.checked)}
                       className={`rounded ${theme.checkboxCls}`}
                     />
                   </label>
                 </CollapsibleSection>
+
+                {calendarMode === 'monthly' && (
+                  <CollapsibleSection
+                    title="封面设置"
+                    isDark={isDark}
+                    defaultOpen={activeCardIsCover}
+                    rightExtra={
+                      <button
+                        type="button"
+                        onClick={toggleCurrentAsCover}
+                        className={`text-[10px] px-2 py-0.5 rounded-[6px] font-medium ${activeCardIsCover ? theme.activeTab : theme.btnBg}`}
+                      >
+                        {activeCardIsCover ? '取消封面' : '设为封面'}
+                      </button>
+                    }
+                    contentClassName="pt-3 space-y-3.5"
+                  >
+                    <p className="text-[10px] opacity-55 leading-relaxed">
+                      月历共 12 个月，第 13 张将自动放在开头作为封面（正/背面最多各传 13 张）。
+                    </p>
+
+                    <div className="grid grid-cols-2 gap-y-2 gap-x-2 text-[11px]">
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={style.coverShowText !== false}
+                          onChange={(e) => updateBaseStyle('coverShowText', e.target.checked)}
+                          className={`rounded ${theme.checkboxCls}`}
+                        />
+                        <span>显示封面文字</span>
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          disabled={style.coverShowText === false}
+                          checked={style.coverShowYear !== false}
+                          onChange={(e) => updateBaseStyle('coverShowYear', e.target.checked)}
+                          className={`rounded ${theme.checkboxCls}`}
+                        />
+                        <span>显示年份</span>
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          disabled={style.coverShowText === false}
+                          checked={Boolean(style.coverShowMonth)}
+                          onChange={(e) => updateBaseStyle('coverShowMonth', e.target.checked)}
+                          className={`rounded ${theme.checkboxCls}`}
+                        />
+                        <span>显示月份</span>
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          disabled={style.coverShowText === false}
+                          checked={style.coverShowCustomText !== false}
+                          onChange={(e) => updateBaseStyle('coverShowCustomText', e.target.checked)}
+                          className={`rounded ${theme.checkboxCls}`}
+                        />
+                        <span>显示自定义文本</span>
+                      </label>
+                    </div>
+
+                    <div className={`space-y-2.5 ${style.coverShowText === false ? 'opacity-45 pointer-events-none' : ''}`}>
+                      <input
+                        type="text"
+                        value={style.coverTitle ?? ''}
+                        onChange={(e) => updateBaseStyle('coverTitle', e.target.value)}
+                        placeholder="封面主标题（可选，如 2026 CALENDAR）"
+                        className={`w-full h-9 px-3 rounded-[10px] text-xs ${theme.bgInput}`}
+                      />
+                      <input
+                        type="text"
+                        value={style.coverCustomText ?? 'TWELVE MOMENTS'}
+                        onChange={(e) => updateBaseStyle('coverCustomText', e.target.value)}
+                        placeholder="自定义文本（如 TWELVE MOMENTS）"
+                        className={`w-full h-9 px-3 rounded-[10px] text-xs ${theme.bgInput}`}
+                      />
+                    </div>
+                  </CollapsibleSection>
+                )}
 
                 <CollapsibleSection title="排版与字体" isDark={isDark} contentClassName="pt-3 space-y-4">
                   <div className="space-y-2">
@@ -5218,7 +5626,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       <GlassSelect
                         value={style.layout}
                         options={LAYOUT_OPTIONS}
-                        onChange={(val) => updateStyle('layout', val)}
+                        onChange={(val) => updateBaseStyle('layout', val)}
                         isDark={isDark}
                       />
                     )}
@@ -5230,7 +5638,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       <GlassSelect
                         value={style.lang}
                         options={LANG_OPTIONS}
-                        onChange={(val) => updateStyle('lang', val)}
+                        onChange={(val) => updateBaseStyle('lang', val)}
                         isDark={isDark}
                       />
                     </div>
@@ -5239,7 +5647,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                         <span className="text-[11px] opacity-65 block mb-1">每周起始</span>
                         <LiquidSegmented
                           value={style.weekStartsMonday}
-                          onChange={(val) => updateStyle('weekStartsMonday', val)}
+                          onChange={(val) => updateBaseStyle('weekStartsMonday', val)}
                           isDark={isDark}
                           size="xs"
                           options={[
@@ -5256,21 +5664,26 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                     <GlassSelect
                       value={style.fontFamily}
                       options={fontSelectOptions}
-                      onChange={(val) => updateStyle('fontFamily', val)}
+                      onChange={(val) => updateBaseStyle('fontFamily', val)}
                       isDark={isDark}
                     />
                     {calendarMode === 'monthly' && (
-                      <LiquidSegmented
-                        value={style.align}
-                        onChange={(val) => updateStyle('align', val)}
-                        isDark={isDark}
-                        size="xs"
-                        options={[
-                          { value: 'left', label: '左对齐', icon: <AlignLeft size={12} /> },
-                          { value: 'center', label: '居中', icon: <AlignCenter size={12} /> },
-                          { value: 'right', label: '右对齐', icon: <AlignRight size={12} /> },
-                        ]}
-                      />
+                      <div className="space-y-1.5">
+                        {style.layout === 'split' && !activeCardIsCover && (
+                          <span className="text-[10px] opacity-55 block">左侧月份区对齐（左边缘至日期区间内）</span>
+                        )}
+                        <LiquidSegmented
+                          value={style.align}
+                          onChange={(val) => updateBaseStyle('align', val)}
+                          isDark={isDark}
+                          size="xs"
+                          options={[
+                            { value: 'left', label: '左对齐', icon: <AlignLeft size={12} /> },
+                            { value: 'center', label: '居中', icon: <AlignCenter size={12} /> },
+                            { value: 'right', label: '右对齐', icon: <AlignRight size={12} /> },
+                          ]}
+                        />
+                      </div>
                     )}
                   </div>
                 </CollapsibleSection>
@@ -5281,14 +5694,14 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       <span>大小</span>
                       <span className="font-mono">{Math.round(style.headerScale * 100)}%</span>
                     </div>
-                    <input type="range" min="0.5" max="2.0" step="0.02" value={style.headerScale} onChange={(e) => updateStyle('headerScale', parseFloat(e.target.value))} className={sliderClass} />
+                    <input type="range" min="0.5" max="2.0" step="0.02" value={style.headerScale} onChange={(e) => updateBaseStyle('headerScale', parseFloat(e.target.value))} className={sliderClass} />
                   </div>
                   <div>
                     <div className="flex justify-between text-[10px] opacity-70 mb-2">
                       <span>字间距</span>
                       <span className="font-mono">{style.headerLetterSpacing}</span>
                     </div>
-                    <input type="range" min="-12" max="18" step="0.5" value={style.headerLetterSpacing} onChange={(e) => updateStyle('headerLetterSpacing', parseFloat(e.target.value))} className={sliderClass} />
+                    <input type="range" min="-12" max="18" step="0.5" value={style.headerLetterSpacing} onChange={(e) => updateBaseStyle('headerLetterSpacing', parseFloat(e.target.value))} className={sliderClass} />
                   </div>
                   {calendarMode === 'monthly' && (
                     <div>
@@ -5296,7 +5709,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                         <span>行距</span>
                         <span className="font-mono">{style.headerLineHeight.toFixed(2)}</span>
                       </div>
-                      <input type="range" min="0.45" max="2.4" step="0.05" value={style.headerLineHeight} onChange={(e) => updateStyle('headerLineHeight', parseFloat(e.target.value))} className={sliderClass} />
+                      <input type="range" min="0.45" max="2.4" step="0.05" value={style.headerLineHeight} onChange={(e) => updateBaseStyle('headerLineHeight', parseFloat(e.target.value))} className={sliderClass} />
                     </div>
                   )}
                   <div className="flex items-center justify-between gap-2 pt-0.5">
@@ -5310,7 +5723,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                               type="button"
                               title="加粗"
                               aria-pressed={headerBoldActive}
-                              onClick={() => updateStyle('headerBold', !headerBoldActive)}
+                              onClick={() => updateBaseStyle('headerBold', !headerBoldActive)}
                               className={`w-7 h-7 rounded-[6px] flex items-center justify-center transition-colors ${headerBoldActive ? theme.activeTab : theme.btnBg}`}
                             >
                               <Bold size={12} />
@@ -5319,7 +5732,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                               type="button"
                               title="斜体"
                               aria-pressed={Boolean(style.headerItalic)}
-                              onClick={() => updateStyle('headerItalic', !style.headerItalic)}
+                              onClick={() => updateBaseStyle('headerItalic', !style.headerItalic)}
                               className={`w-7 h-7 rounded-[6px] flex items-center justify-center transition-colors ${style.headerItalic ? theme.activeTab : theme.btnBg}`}
                             >
                               <Italic size={12} />
@@ -5328,7 +5741,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                               type="button"
                               title="下划线"
                               aria-pressed={Boolean(style.headerUnderline)}
-                              onClick={() => updateStyle('headerUnderline', !style.headerUnderline)}
+                              onClick={() => updateBaseStyle('headerUnderline', !style.headerUnderline)}
                               className={`w-7 h-7 rounded-[6px] flex items-center justify-center transition-colors ${style.headerUnderline ? theme.activeTab : theme.btnBg}`}
                             >
                               <Underline size={12} />
@@ -5346,21 +5759,21 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       <span>大小</span>
                       <span className="font-mono">{Math.round(style.bodyScale * 100)}%</span>
                     </div>
-                    <input type="range" min="0.5" max="2.0" step="0.02" value={style.bodyScale} onChange={(e) => updateStyle('bodyScale', parseFloat(e.target.value))} className={sliderClass} />
+                    <input type="range" min="0.5" max="2.0" step="0.02" value={style.bodyScale} onChange={(e) => updateBaseStyle('bodyScale', parseFloat(e.target.value))} className={sliderClass} />
                   </div>
                   <div>
                     <div className="flex justify-between text-[10px] opacity-70 mb-2">
                       <span>字间距</span>
                       <span className="font-mono">{style.bodyLetterSpacing}</span>
                     </div>
-                    <input type="range" min="-10" max="18" step="0.5" value={style.bodyLetterSpacing} onChange={(e) => updateStyle('bodyLetterSpacing', parseFloat(e.target.value))} className={sliderClass} />
+                    <input type="range" min="-10" max="18" step="0.5" value={style.bodyLetterSpacing} onChange={(e) => updateBaseStyle('bodyLetterSpacing', parseFloat(e.target.value))} className={sliderClass} />
                   </div>
                   <div>
                     <div className="flex justify-between text-[10px] opacity-70 mb-2">
                       <span>行距</span>
                       <span className="font-mono">{style.bodyLineHeight.toFixed(2)}</span>
                     </div>
-                    <input type="range" min="0.55" max="2.6" step="0.05" value={style.bodyLineHeight} onChange={(e) => updateStyle('bodyLineHeight', parseFloat(e.target.value))} className={sliderClass} />
+                    <input type="range" min="0.55" max="2.6" step="0.05" value={style.bodyLineHeight} onChange={(e) => updateBaseStyle('bodyLineHeight', parseFloat(e.target.value))} className={sliderClass} />
                   </div>
                   <div className="flex items-center justify-between gap-2 pt-0.5">
                     <span className="text-[10px] opacity-70">文本样式</span>
@@ -5369,7 +5782,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                         type="button"
                         title="加粗"
                         aria-pressed={Boolean(style.bodyBold)}
-                        onClick={() => updateStyle('bodyBold', !style.bodyBold)}
+                        onClick={() => updateBaseStyle('bodyBold', !style.bodyBold)}
                         className={`w-7 h-7 rounded-[6px] flex items-center justify-center transition-colors ${style.bodyBold ? theme.activeTab : theme.btnBg}`}
                       >
                         <Bold size={12} />
@@ -5378,7 +5791,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                         type="button"
                         title="斜体"
                         aria-pressed={Boolean(style.bodyItalic)}
-                        onClick={() => updateStyle('bodyItalic', !style.bodyItalic)}
+                        onClick={() => updateBaseStyle('bodyItalic', !style.bodyItalic)}
                         className={`w-7 h-7 rounded-[6px] flex items-center justify-center transition-colors ${style.bodyItalic ? theme.activeTab : theme.btnBg}`}
                       >
                         <Italic size={12} />
@@ -5387,7 +5800,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                         type="button"
                         title="下划线"
                         aria-pressed={Boolean(style.bodyUnderline)}
-                        onClick={() => updateStyle('bodyUnderline', !style.bodyUnderline)}
+                        onClick={() => updateBaseStyle('bodyUnderline', !style.bodyUnderline)}
                         className={`w-7 h-7 rounded-[6px] flex items-center justify-center transition-colors ${style.bodyUnderline ? theme.activeTab : theme.btnBg}`}
                       >
                         <Underline size={12} />
@@ -5402,14 +5815,14 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       <span>水平位置</span>
                       <span className="font-mono">{Math.round(style.calX)}%</span>
                     </div>
-                    <input type="range" min="5" max="95" step="1" value={style.calX} onChange={(e) => updateStyle('calX', parseFloat(e.target.value))} className={sliderClass} />
+                    <input type="range" min="5" max="95" step="1" value={style.calX} onChange={(e) => updateBaseStyle('calX', parseFloat(e.target.value))} className={sliderClass} />
                   </div>
                   <div>
                     <div className="flex justify-between text-[10px] opacity-70 mb-2">
                       <span>垂直位置</span>
                       <span className="font-mono">{Math.round(style.calY)}%</span>
                     </div>
-                    <input type="range" min="5" max="95" step="1" value={style.calY} onChange={(e) => updateStyle('calY', parseFloat(e.target.value))} className={sliderClass} />
+                    <input type="range" min="5" max="95" step="1" value={style.calY} onChange={(e) => updateBaseStyle('calY', parseFloat(e.target.value))} className={sliderClass} />
                   </div>
                   {(() => {
                     const posPresets = calendarMode === 'daily'
@@ -5433,7 +5846,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                         value={activePos}
                         onChange={(val) => {
                           const target = posPresets.find(p => p.value === val);
-                          if (target) setStyle(prev => ({ ...prev, calX: target.x, calY: target.y }));
+                          if (target) setBaseStyle(prev => ({ ...prev, calX: target.x, calY: target.y }));
                         }}
                         isDark={isDark}
                         size="xs"
@@ -5444,46 +5857,63 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                 </CollapsibleSection>
 
                 <CollapsibleSection
-                  title="节假日与特殊日期"
+                  title="节假日与农历"
                   isDark={isDark}
                   rightExtra={
-                    ((style.customMarkedDates?.length || 0) > 0 || (style.excludedHolidayDates?.length || 0) > 0) ? (
-                      <button
-                        type="button"
-                        onClick={() => setStyle(prev => ({ ...prev, customMarkedDates: [], excludedHolidayDates: [] }))}
-                        className={`text-[10px] px-2 py-0.5 rounded-[6px] ${theme.btnBg}`}
-                      >
-                        重置手选 · {style.customMarkedDates?.length || 0}
-                      </button>
-                    ) : undefined
+                    (((style.customMarkedDates?.length || 0) > 0 ||
+                      (style.excludedHolidayDates?.length || 0) > 0 ||
+                      (style.excludedSubLabelDates?.length || 0) > 0) ? (
+                      <div className="flex items-center gap-1">
+                        {((style.customMarkedDates?.length || 0) > 0 || (style.excludedHolidayDates?.length || 0) > 0) && (
+                          <button
+                            type="button"
+                            onClick={() => setBaseStyle(prev => ({ ...prev, customMarkedDates: [], excludedHolidayDates: [] }))}
+                            className={`text-[10px] px-2 py-0.5 rounded-[6px] ${theme.btnBg}`}
+                          >
+                            重置手选 · {style.customMarkedDates?.length || 0}
+                          </button>
+                        )}
+                        {(style.excludedSubLabelDates?.length || 0) > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateBaseStyle('excludedSubLabelDates', []);
+                              showToast('已恢复全部隐藏的节假日标注');
+                            }}
+                            className={`text-[10px] px-2 py-0.5 rounded-[6px] ${theme.btnBg}`}
+                          >
+                            恢复隐藏 · {style.excludedSubLabelDates?.length || 0}
+                          </button>
+                        )}
+                      </div>
+                    ) : undefined)
                   }
-                  contentClassName="pt-3 space-y-3.5"
+                  contentClassName="pt-3 space-y-4"
                 >
-                  <div className="flex items-center justify-between gap-3">
-                    <label className="flex items-center gap-2 text-[11px] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(style.markHolidays)}
-                        onChange={(e) => updateStyle('markHolidays', e.target.checked)}
-                        className={`rounded ${theme.checkboxCls}`}
-                      />
-                      <span>标记法定节假日</span>
-                    </label>
-                    <div className="flex items-center gap-2 text-[11px] shrink-0">
-                      <span className="opacity-70">标记专色</span>
-                      <GlassColorPicker
-                        value={style.markColor || style.accentColor}
-                        onChange={(c) => updateStyle('markColor', c)}
-                        isDark={isDark}
-                      />
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <label className="flex items-center gap-2 text-[11px] font-medium cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(style.markHolidays)}
+                          onChange={(e) => updateBaseStyle('markHolidays', e.target.checked)}
+                          className={`rounded ${theme.checkboxCls}`}
+                        />
+                        <span>节假日及特殊日期圈选</span>
+                      </label>
+                      <div className="flex items-center gap-2 text-[11px] shrink-0">
+                        <span className="opacity-70">标记专色</span>
+                        <GlassColorPicker
+                          value={style.markColor || style.accentColor}
+                          onChange={(c) => updateBaseStyle('markColor', c)}
+                          isDark={isDark}
+                        />
+                      </div>
                     </div>
-                  </div>
 
-                  <div>
-                    <span className="text-[10px] opacity-60 block mb-1.5">标记圈选样式</span>
                     <LiquidSegmented
                       value={style.holidayMarkStyle ?? 'handdrawn'}
-                      onChange={(val) => updateStyle('holidayMarkStyle', val as HolidayMarkStyle)}
+                      onChange={(val) => updateBaseStyle('holidayMarkStyle', val as HolidayMarkStyle)}
                       isDark={isDark}
                       size="xs"
                       options={[
@@ -5494,44 +5924,35 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                         { value: 'highlight', label: '高亮' },
                       ]}
                     />
+                    <p className="text-[10px] opacity-55 leading-relaxed">
+                      可直接在预览区点击任意日期数字，添加或取消特殊日期圈选标记。
+                    </p>
                   </div>
 
-                  <p className="text-[10px] opacity-55 leading-relaxed">
-                    可直接在右侧预览区点击任意日期数字，添加或取消特殊日期标记。
-                  </p>
-                </CollapsibleSection>
-
-                <CollapsibleSection
-                  title="节假日备注与农历"
-                  isDark={isDark}
-                  rightExtra={
-                    (style.excludedSubLabelDates?.length || 0) > 0 ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          updateStyle('excludedSubLabelDates', []);
-                          showToast('已恢复全部隐藏的节假日标注');
-                        }}
-                        className={`text-[10px] px-2 py-0.5 rounded-[6px] ${theme.btnBg}`}
-                      >
-                        恢复隐藏 · {style.excludedSubLabelDates?.length || 0}
-                      </button>
-                    ) : undefined
-                  }
-                  contentClassName="pt-3 space-y-3.5"
-                >
                   <div className="space-y-2.5">
-                    <label className="flex items-center gap-2 text-[11px] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(style.showHolidayLabels)}
-                        onChange={(e) => updateStyle('showHolidayLabels', e.target.checked)}
-                        className={`rounded ${theme.checkboxCls}`}
-                      />
-                      <span>显示节假日备注</span>
-                    </label>
+                    <div className="flex items-center justify-between gap-3">
+                      <label className="flex items-center gap-2 text-[11px] font-medium cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(style.showHolidayLabels)}
+                          onChange={(e) => updateBaseStyle('showHolidayLabels', e.target.checked)}
+                          className={`rounded ${theme.checkboxCls}`}
+                        />
+                        <span>显示节假日备注</span>
+                      </label>
+                      <label className="flex items-center gap-2 text-[11px] font-medium cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(style.showLunarDates)}
+                          onChange={(e) => updateBaseStyle('showLunarDates', e.target.checked)}
+                          className={`rounded ${theme.checkboxCls}`}
+                        />
+                        <span>显示农历日期</span>
+                      </label>
+                    </div>
+
                     <div
-                      className={`flex flex-wrap items-center gap-x-4 gap-y-2 pl-5 transition-opacity ${
+                      className={`flex flex-wrap items-center gap-x-4 gap-y-2 transition-opacity ${
                         style.showHolidayLabels ? '' : 'opacity-40 pointer-events-none select-none'
                       }`}
                     >
@@ -5540,7 +5961,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                           type="checkbox"
                           disabled={!style.showHolidayLabels}
                           checked={style.holidayIncludeStatutory !== false}
-                          onChange={(e) => updateStyle('holidayIncludeStatutory', e.target.checked)}
+                          onChange={(e) => updateBaseStyle('holidayIncludeStatutory', e.target.checked)}
                           className={`rounded ${theme.checkboxCls}`}
                         />
                         <span>法定节假日</span>
@@ -5550,7 +5971,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                           type="checkbox"
                           disabled={!style.showHolidayLabels}
                           checked={style.holidayIncludeTraditional !== false}
-                          onChange={(e) => updateStyle('holidayIncludeTraditional', e.target.checked)}
+                          onChange={(e) => updateBaseStyle('holidayIncludeTraditional', e.target.checked)}
                           className={`rounded ${theme.checkboxCls}`}
                         />
                         <span>传统节日</span>
@@ -5560,52 +5981,37 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                           type="checkbox"
                           disabled={!style.showHolidayLabels}
                           checked={style.holidayIncludeInternational !== false}
-                          onChange={(e) => updateStyle('holidayIncludeInternational', e.target.checked)}
+                          onChange={(e) => updateBaseStyle('holidayIncludeInternational', e.target.checked)}
                           className={`rounded ${theme.checkboxCls}`}
                         />
                         <span>国际/纪念日</span>
                       </label>
                     </div>
-                    <p className="text-[10px] opacity-55 pl-5 leading-relaxed">
-                      点击预览区中的节假日/特殊日期文字，可单独选择不显示。
-                    </p>
-                  </div>
-
-                  <div className={`border-t pt-3 space-y-1.5 ${isDark ? 'border-white/10' : 'border-black/10'}`}>
-                    <label className="flex items-center gap-2 text-[11px] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(style.showLunarDates)}
-                        onChange={(e) => updateStyle('showLunarDates', e.target.checked)}
-                        className={`rounded ${theme.checkboxCls}`}
-                      />
-                      <span>显示农历日期</span>
-                    </label>
-                    <p className="text-[10px] opacity-55 pl-5 leading-relaxed">
-                      同时开启时，节假日或特殊日期会自动覆盖当天农历。
+                    <p className="text-[10px] opacity-55 leading-relaxed">
+                      点击预览区中的节日文字可单独不显示；同时开启农历时，节日会自动覆盖当天农历。
                     </p>
                   </div>
 
                   <div
-                    className={`border-t pt-3 space-y-2 transition-opacity ${
-                      isDark ? 'border-white/10' : 'border-black/10'
-                    } ${style.showHolidayLabels || style.showLunarDates ? '' : 'opacity-40 pointer-events-none select-none'}`}
+                    className={`space-y-2.5 transition-opacity ${
+                      style.showHolidayLabels || style.showLunarDates ? '' : 'opacity-40 pointer-events-none select-none'
+                    }`}
                   >
-                    <span className="text-[11px] opacity-70 block">中文字体（独立于主体字体）</span>
+                    <span className="text-[11px] opacity-70 block">标注中文字体（独立设置）</span>
                     <GlassSelect
                       value={CHINESE_SUB_LABEL_FONTS.some(f => f.value === (style.subLabelFontFamily ?? '')) ? (style.subLabelFontFamily ?? '') : ''}
                       options={subLabelFontSelectOptions}
-                      onChange={(val) => updateStyle('subLabelFontFamily', val)}
+                      onChange={(val) => updateBaseStyle('subLabelFontFamily', val)}
                       isDark={isDark}
                     />
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      <span className="text-[10px] opacity-70">文本样式</span>
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <span className="text-[10px] opacity-70">标注文本样式</span>
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
                           title="加粗"
                           aria-pressed={Boolean(style.subLabelBold)}
-                          onClick={() => updateStyle('subLabelBold', !style.subLabelBold)}
+                          onClick={() => updateBaseStyle('subLabelBold', !style.subLabelBold)}
                           className={`w-7 h-7 rounded-[6px] flex items-center justify-center transition-colors ${style.subLabelBold ? theme.activeTab : theme.btnBg}`}
                         >
                           <Bold size={12} />
@@ -5614,7 +6020,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                           type="button"
                           title="斜体"
                           aria-pressed={Boolean(style.subLabelItalic)}
-                          onClick={() => updateStyle('subLabelItalic', !style.subLabelItalic)}
+                          onClick={() => updateBaseStyle('subLabelItalic', !style.subLabelItalic)}
                           className={`w-7 h-7 rounded-[6px] flex items-center justify-center transition-colors ${style.subLabelItalic ? theme.activeTab : theme.btnBg}`}
                         >
                           <Italic size={12} />
@@ -5623,7 +6029,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                           type="button"
                           title="下划线"
                           aria-pressed={Boolean(style.subLabelUnderline)}
-                          onClick={() => updateStyle('subLabelUnderline', !style.subLabelUnderline)}
+                          onClick={() => updateBaseStyle('subLabelUnderline', !style.subLabelUnderline)}
                           className={`w-7 h-7 rounded-[6px] flex items-center justify-center transition-colors ${style.subLabelUnderline ? theme.activeTab : theme.btnBg}`}
                         >
                           <Underline size={12} />
@@ -5649,7 +6055,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       <input
                         type="checkbox"
                         checked={Boolean(style.autoContrastOverlap)}
-                        onChange={(e) => updateStyle('autoContrastOverlap', e.target.checked)}
+                        onChange={(e) => updateBaseStyle('autoContrastOverlap', e.target.checked)}
                         className={`rounded ${theme.checkboxCls}`}
                       />
                       <span>重叠部分自动避色</span>
@@ -5667,7 +6073,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       <div key={c.key} className="flex items-center gap-2 py-1">
                         <GlassColorPicker
                           value={style[c.key]}
-                          onChange={(val) => updateStyle(c.key, val)}
+                          onChange={(val) => updateBaseStyle(c.key, val)}
                           isDark={isDark}
                         />
                         <span className="text-[11px]">{c.label}</span>
@@ -5686,7 +6092,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       max="1"
                       step="0.05"
                       value={style.textOpacity ?? 1}
-                      onChange={(e) => updateStyle('textOpacity', parseFloat(e.target.value))}
+                      onChange={(e) => updateBaseStyle('textOpacity', parseFloat(e.target.value))}
                       className={sliderClass}
                     />
                   </div>
@@ -5702,25 +6108,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       max="2"
                       step="0.05"
                       value={style.textSaturation ?? 1}
-                      onChange={(e) => updateStyle('textSaturation', parseFloat(e.target.value))}
-                      className={sliderClass}
-                    />
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-[10px] opacity-70 mb-2">
-                      <span>文字毛玻璃</span>
-                      <span className="font-mono">
-                        {(style.textGlassBlur ?? 0) > 0 ? `${style.textGlassBlur}px` : '关闭'}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min="0"
-                      max="36"
-                      step="1"
-                      value={style.textGlassBlur ?? 0}
-                      onChange={(e) => updateStyle('textGlassBlur', parseInt(e.target.value))}
+                      onChange={(e) => updateBaseStyle('textSaturation', parseFloat(e.target.value))}
                       className={sliderClass}
                     />
                   </div>
@@ -5731,42 +6119,46 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       <div className="flex items-center gap-2">
                         <GlassColorPicker
                           value={style.calBgColor}
-                          onChange={(val) => updateStyle('calBgColor', val)}
+                          onChange={(val) => updateBaseStyle('calBgColor', val)}
                           isDark={isDark}
                         />
                         <span className="font-mono">{Math.round(style.calBgOpacity * 100)}%</span>
                       </div>
                     </div>
-                    <input type="range" min="0" max="0.95" step="0.05" value={style.calBgOpacity} onChange={(e) => updateStyle('calBgOpacity', parseFloat(e.target.value))} className={sliderClass} />
+                    <input type="range" min="0" max="0.95" step="0.05" value={style.calBgOpacity} onChange={(e) => updateBaseStyle('calBgOpacity', parseFloat(e.target.value))} className={sliderClass} />
                   </div>
 
                   <input
                     type="text"
                     value={style.subtitle}
-                    onChange={(e) => updateStyle('subtitle', e.target.value)}
+                    onChange={(e) => updateBaseStyle('subtitle', e.target.value)}
                     placeholder="底部寄语"
                     className={`w-full h-9 px-3 rounded-[10px] text-xs ${theme.bgInput}`}
                   />
 
                   <div className="grid grid-cols-2 gap-y-2.5 gap-x-2 text-[11px]">
-                    {!(calendarMode === 'daily' && style.dailyPreset === 'center_inline') && (
+                    {!(calendarMode === 'daily' && style.dailyPreset === 'center_inline') && !activeCardIsCover && (
                       <label className="flex items-center gap-2 py-0.5 cursor-pointer">
-                        <input type="checkbox" checked={style.showYear} onChange={(e) => updateStyle('showYear', e.target.checked)} className={`rounded ${theme.checkboxCls}`} />
+                        <input type="checkbox" checked={style.showYear} onChange={(e) => updateBaseStyle('showYear', e.target.checked)} className={`rounded ${theme.checkboxCls}`} />
                         <span>显示年份</span>
                       </label>
                     )}
                     {calendarMode === 'monthly' && (
                       <>
+                        {!activeCardIsCover && (
+                          <>
+                            <label className="flex items-center gap-2 py-0.5 cursor-pointer">
+                              <input type="checkbox" checked={style.showWeekdays} onChange={(e) => updateBaseStyle('showWeekdays', e.target.checked)} className={`rounded ${theme.checkboxCls}`} />
+                              <span>显示星期</span>
+                            </label>
+                            <label className="flex items-center gap-2 py-0.5 cursor-pointer">
+                              <input type="checkbox" checked={style.highlightWeekend} onChange={(e) => updateBaseStyle('highlightWeekend', e.target.checked)} className={`rounded ${theme.checkboxCls}`} />
+                              <span>高亮周末</span>
+                            </label>
+                          </>
+                        )}
                         <label className="flex items-center gap-2 py-0.5 cursor-pointer">
-                          <input type="checkbox" checked={style.showWeekdays} onChange={(e) => updateStyle('showWeekdays', e.target.checked)} className={`rounded ${theme.checkboxCls}`} />
-                          <span>显示星期</span>
-                        </label>
-                        <label className="flex items-center gap-2 py-0.5 cursor-pointer">
-                          <input type="checkbox" checked={style.highlightWeekend} onChange={(e) => updateStyle('highlightWeekend', e.target.checked)} className={`rounded ${theme.checkboxCls}`} />
-                          <span>高亮周末</span>
-                        </label>
-                        <label className="flex items-center gap-2 py-0.5 cursor-pointer">
-                          <input type="checkbox" checked={style.showDivider} onChange={(e) => updateStyle('showDivider', e.target.checked)} className={`rounded ${theme.checkboxCls}`} />
+                          <input type="checkbox" checked={style.showDivider} onChange={(e) => updateBaseStyle('showDivider', e.target.checked)} className={`rounded ${theme.checkboxCls}`} />
                           <span>显示分割线</span>
                         </label>
                       </>
@@ -5864,7 +6256,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                               <div className="flex-1 min-w-0 ml-2">
                                 <p className="text-xs font-medium truncate">{img.name}</p>
                                 <p className="text-[10px] opacity-55 font-mono">
-                                  {formatDateKey(calendarMode, img.year, img.month, img.day)}{sideSuffix}
+                                  {formatDateKey(calendarMode, img.year, img.month, img.day, calendarMode === 'monthly' && Boolean(img.isCover))}{sideSuffix}
                                 </p>
                               </div>
                               <div className="flex items-center gap-0.5 shrink-0">
@@ -5944,7 +6336,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                   <LiquidSegmented
                     value={style.photoLayoutMode ?? 'single'}
                     onChange={(mode: PhotoLayoutMode) => {
-                      setStyle(prev => ({
+                      setSideStyle(prev => ({
                         ...prev,
                         photoLayoutMode: mode,
                         collageLayout: prev.collageLayout ?? '2h',
@@ -5976,7 +6368,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                           <LiquidChipGrid
                             columns={3}
                             value={currentLayout}
-                            onChange={(val) => updateStyle('collageLayout', val)}
+                            onChange={(val) => updateSideStyle('collageLayout', val)}
                             isDark={isDark}
                             itemClassName="py-1.5 px-1 text-[11px]"
                             groupId="cal-collage-layout"
@@ -5995,7 +6387,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                             max="40"
                             step="1"
                             value={style.collageGap ?? 10}
-                            onChange={(e) => updateStyle('collageGap', parseInt(e.target.value))}
+                            onChange={(e) => updateSideStyle('collageGap', parseInt(e.target.value))}
                             className={sliderClass}
                           />
                         </div>
@@ -6040,7 +6432,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                 >
                   <LiquidSegmented
                     value={style.photoFit}
-                    onChange={(val) => updateStyle('photoFit', val)}
+                    onChange={(val) => updateSideStyle('photoFit', val)}
                     isDark={isDark}
                     size="xs"
                     options={[
@@ -6088,26 +6480,26 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       <span>圆角</span>
                       <span className="font-mono">{style.photoRadius}px</span>
                     </div>
-                    <input type="range" min="0" max="100" step="1" value={style.photoRadius} onChange={(e) => updateStyle('photoRadius', parseInt(e.target.value))} className={sliderClass} />
+                    <input type="range" min="0" max="100" step="1" value={style.photoRadius} onChange={(e) => updateSideStyle('photoRadius', parseInt(e.target.value))} className={sliderClass} />
                   </div>
                   <div>
                     <div className="flex justify-between text-[10px] opacity-70 mb-2">
                       <span>相框白边</span>
                       <span className="font-mono">{style.photoBorder}px</span>
                     </div>
-                    <input type="range" min="0" max="60" step="1" value={style.photoBorder} onChange={(e) => updateStyle('photoBorder', parseInt(e.target.value))} className={sliderClass} />
+                    <input type="range" min="0" max="60" step="1" value={style.photoBorder} onChange={(e) => updateSideStyle('photoBorder', parseInt(e.target.value))} className={sliderClass} />
                   </div>
 
                   <div className="flex items-center justify-between gap-2">
                     <label className="flex items-center gap-2 text-[11px] cursor-pointer">
-                      <input type="checkbox" checked={style.polaroidBottom} onChange={(e) => updateStyle('polaroidBottom', e.target.checked)} className={`rounded ${theme.checkboxCls}`} />
+                      <input type="checkbox" checked={style.polaroidBottom} onChange={(e) => updateSideStyle('polaroidBottom', e.target.checked)} className={`rounded ${theme.checkboxCls}`} />
                       拍立得宽底边
                     </label>
                     <div className="flex items-center gap-2 text-[11px]">
                       <span>边框色</span>
                       <GlassColorPicker
                         value={style.photoBorderColor}
-                        onChange={(val) => updateStyle('photoBorderColor', val)}
+                        onChange={(val) => updateSideStyle('photoBorderColor', val)}
                         isDark={isDark}
                       />
                     </div>
@@ -6118,7 +6510,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       <span>阴影强度</span>
                       <span className="font-mono">{Math.round(style.photoShadow * 100)}%</span>
                     </div>
-                    <input type="range" min="0" max="0.7" step="0.02" value={style.photoShadow} onChange={(e) => updateStyle('photoShadow', parseFloat(e.target.value))} className={sliderClass} />
+                    <input type="range" min="0" max="0.7" step="0.02" value={style.photoShadow} onChange={(e) => updateSideStyle('photoShadow', parseFloat(e.target.value))} className={sliderClass} />
                   </div>
 
                   <div>
@@ -6126,13 +6518,13 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       <span>蒙版压暗</span>
                       <span className="font-mono">{Math.round(style.photoOverlayOpacity * 100)}%</span>
                     </div>
-                    <input type="range" min="0" max="0.7" step="0.02" value={style.photoOverlayOpacity} onChange={(e) => updateStyle('photoOverlayOpacity', parseFloat(e.target.value))} className={sliderClass} />
+                    <input type="range" min="0" max="0.7" step="0.02" value={style.photoOverlayOpacity} onChange={(e) => updateSideStyle('photoOverlayOpacity', parseFloat(e.target.value))} className={sliderClass} />
                   </div>
 
                   <LiquidChipGrid
                     columns={4}
                     value={style.photoFilter}
-                    onChange={(val) => updateStyle('photoFilter', val)}
+                    onChange={(val) => updateSideStyle('photoFilter', val)}
                     isDark={isDark}
                     itemClassName="py-1.5 px-1 text-[11px]"
                     groupId="cal-photo-filter"
@@ -6229,7 +6621,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                     {CARD_BG_SWATCHES.map(sw => (
                       <button
                         key={sw.color}
-                        onClick={() => updateStyle('bgColor', sw.color)}
+                        onClick={() => updateSideStyle('bgColor', sw.color)}
                         className={`p-1.5 rounded-[8px] flex flex-col items-center gap-1 transition-colors border-[1.5px] ${
                           style.bgColor.toLowerCase() === sw.color.toLowerCase()
                             ? (isDark ? 'bg-white/[0.14] border-white/75' : 'bg-black/[0.08] border-[#141416]')
@@ -6247,7 +6639,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       <span className="text-[10px] font-mono opacity-60">{style.bgColor.toUpperCase()}</span>
                       <GlassColorPicker
                         value={style.bgColor}
-                        onChange={(val) => updateStyle('bgColor', val)}
+                        onChange={(val) => updateSideStyle('bgColor', val)}
                         isDark={isDark}
                       />
                     </div>
@@ -6255,7 +6647,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
 
                   <LiquidSegmented
                     value={style.cardTexture}
-                    onChange={(val) => updateStyle('cardTexture', val)}
+                    onChange={(val) => updateSideStyle('cardTexture', val)}
                     isDark={isDark}
                     size="xs"
                     options={[
@@ -6272,7 +6664,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                         <span>纹理强度</span>
                         <span>{Math.round(style.textureOpacity * 100)}%</span>
                       </div>
-                      <input type="range" min="0.1" max="1" step="0.05" value={style.textureOpacity} onChange={(e) => updateStyle('textureOpacity', parseFloat(e.target.value))} className={sliderClass} />
+                      <input type="range" min="0.1" max="1" step="0.05" value={style.textureOpacity} onChange={(e) => updateSideStyle('textureOpacity', parseFloat(e.target.value))} className={sliderClass} />
                     </div>
                   )}
                 </CollapsibleSection>
@@ -6570,7 +6962,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       </label>
                     </div>
 
-                    <div className={`pt-3 border-t ${theme.border} space-y-4`}>
+                    <div className="pt-1 space-y-4">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] opacity-70">字符着色模式</span>
                         <div className={asciiCard.useImageColor ? 'opacity-35 pointer-events-none' : ''}>
@@ -6631,7 +7023,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       </div>
                     </div>
 
-                    <div className={`pt-3 border-t ${theme.border} space-y-4`}>
+                    <div className="pt-1 space-y-4">
                       <div className="text-[10px] opacity-60">附加质感（故障 / 网点 / 颗粒 / 扫描线）</div>
                       <div>
                         <div className="flex justify-between text-[10px] opacity-70 mb-2">
@@ -6753,26 +7145,11 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                   </div>
                 </CollapsibleSection>
 
-                <CollapsibleSection title="一键艺术风格" isDark={isDark}>
-                  <div className="grid grid-cols-2 gap-2">
-                    {ART_PRESETS.map(p => (
-                      <button
-                        key={p.id}
-                        onClick={() => handleApplyArtPreset(p)}
-                        className={`p-2.5 rounded-xl border ${theme.border} ${theme.btnBg} text-left transition-all active:scale-95`}
-                      >
-                        <div className="text-xs font-bold">{p.name}</div>
-                        <div className="text-[10px] opacity-55 mt-0.5">{p.desc}</div>
-                      </button>
-                    ))}
-                  </div>
-                </CollapsibleSection>
-
                 <CollapsibleSection title="边缘拼贴造型" isDark={isDark}>
                   <LiquidChipGrid
                     columns={3}
                     value={style.edgeStyle}
-                    onChange={(val) => updateStyle('edgeStyle', val)}
+                    onChange={(val) => updateSideStyle('edgeStyle', val)}
                     isDark={isDark}
                     itemClassName="py-2 px-1 text-[11px]"
                     groupId="cal-edge-style"
@@ -6791,7 +7168,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                   <LiquidChipGrid
                     columns={5}
                     value={style.tapeStyle}
-                    onChange={(val) => updateStyle('tapeStyle', val)}
+                    onChange={(val) => updateSideStyle('tapeStyle', val)}
                     isDark={isDark}
                     itemClassName="py-1.5 px-1 text-[11px]"
                     groupId="cal-tape-style"
@@ -6809,7 +7186,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                         <button
                           key={col}
                           type="button"
-                          onClick={() => updateStyle('tapeColor', col)}
+                          onClick={() => updateSideStyle('tapeColor', col)}
                           className={`w-7 h-7 rounded-[8px] border-[1.5px] shrink-0 transition-colors ${style.tapeColor === col ? (isDark ? 'border-white ring-1 ring-inset ring-white/50' : 'border-[#141416] ring-1 ring-inset ring-[#141416]/35') : (isDark ? 'border-white/[0.15]' : 'border-black/[0.12]')}`}
                           style={{ backgroundColor: col }}
                         />
@@ -6818,7 +7195,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       <div className="flex items-center gap-1.5 shrink-0">
                         <GlassColorPicker
                           value={style.tapeColor}
-                          onChange={(val) => updateStyle('tapeColor', val)}
+                          onChange={(val) => updateSideStyle('tapeColor', val)}
                           isDark={isDark}
                         />
                         <span className="text-[10px] opacity-60 whitespace-nowrap">自定义</span>
@@ -6831,7 +7208,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                   <LiquidChipGrid
                     columns={5}
                     value={style.stampStyle}
-                    onChange={(val) => updateStyle('stampStyle', val)}
+                    onChange={(val) => updateSideStyle('stampStyle', val)}
                     isDark={isDark}
                     itemClassName="py-1.5 px-1 text-[11px]"
                     groupId="cal-stamp-style"
@@ -6848,7 +7225,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       <span className="text-[11px]">装饰颜色</span>
                       <GlassColorPicker
                         value={style.stampColor}
-                        onChange={(val) => updateStyle('stampColor', val)}
+                        onChange={(val) => updateSideStyle('stampColor', val)}
                         isDark={isDark}
                       />
                     </div>
@@ -6859,7 +7236,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                   <LiquidChipGrid
                     columns={4}
                     value={style.lightLeak}
-                    onChange={(val) => updateStyle('lightLeak', val)}
+                    onChange={(val) => updateSideStyle('lightLeak', val)}
                     isDark={isDark}
                     itemClassName="py-1.5 px-1 text-[11px]"
                     groupId="cal-light-leak"
@@ -6875,14 +7252,14 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       <span>胶片颗粒</span>
                       <span>{Math.round(style.grain * 100)}%</span>
                     </div>
-                    <input type="range" min="0" max="0.8" step="0.02" value={style.grain} onChange={(e) => updateStyle('grain', parseFloat(e.target.value))} className={sliderClass} />
+                    <input type="range" min="0" max="0.8" step="0.02" value={style.grain} onChange={(e) => updateSideStyle('grain', parseFloat(e.target.value))} className={sliderClass} />
                   </div>
                   <div>
                     <div className="flex justify-between text-[10px] opacity-70 mb-2">
                       <span>暗角</span>
                       <span>{Math.round(style.vignette * 100)}%</span>
                     </div>
-                    <input type="range" min="0" max="0.7" step="0.02" value={style.vignette} onChange={(e) => updateStyle('vignette', parseFloat(e.target.value))} className={sliderClass} />
+                    <input type="range" min="0" max="0.7" step="0.02" value={style.vignette} onChange={(e) => updateSideStyle('vignette', parseFloat(e.target.value))} className={sliderClass} />
                   </div>
                 </CollapsibleSection>
               </>
@@ -6902,18 +7279,42 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
         >
           {/* Desktop Action Bar + Drag Target Switcher above Preview */}
           <div className="hidden lg:flex w-full items-center justify-between px-5 pt-4 pb-2 gap-3 shrink-0 z-30">
-            <LiquidSegmented
-              value={dragTarget}
-              onChange={setDragTarget}
-              isDark={isDark}
-              fullWidth={false}
-              size="xs"
-              options={[
-                { value: 'auto', label: '智能拖动' },
-                { value: 'photo', label: '调整图片' },
-                { value: 'calendar', label: calendarMode === 'daily' ? '调整日期' : '调整月历' },
-              ]}
-            />
+            <div className="flex items-center gap-2 shrink-0">
+              <LiquidSegmented
+                value={dragTarget}
+                onChange={setDragTarget}
+                isDark={isDark}
+                fullWidth={false}
+                size="xs"
+                options={[
+                  { value: 'auto', label: '智能拖动' },
+                  { value: 'photo', label: '调整图片' },
+                  { value: 'calendar', label: calendarMode === 'daily' ? '调整日期' : '调整月历' },
+                ]}
+              />
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleUndo}
+                  disabled={!canUndo}
+                  className={`h-8 px-2.5 rounded-[8px] font-medium text-xs inline-flex items-center gap-1 leading-none disabled:opacity-35 disabled:pointer-events-none ${theme.btnBg}`}
+                  title="撤销 (Ctrl/Cmd+Z)"
+                >
+                  <Undo2 size={13} />
+                  <span>撤销</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRedo}
+                  disabled={!canRedo}
+                  className={`h-8 px-2.5 rounded-[8px] font-medium text-xs inline-flex items-center gap-1 leading-none disabled:opacity-35 disabled:pointer-events-none ${theme.btnBg}`}
+                  title="重做 (Ctrl/Cmd+Shift+Z)"
+                >
+                  <Redo2 size={13} />
+                  <span>重做</span>
+                </button>
+              </div>
+            </div>
 
             {embedded && (
               <div className="flex items-center gap-1.5 shrink-0">
@@ -7064,7 +7465,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       const { dateKey, label } = subLabelMenu;
                       const prevList = style.excludedSubLabelDates || [];
                       if (!prevList.includes(dateKey)) {
-                        updateStyle('excludedSubLabelDates', [...prevList, dateKey]);
+                        updateBaseStyle('excludedSubLabelDates', [...prevList, dateKey]);
                       }
                       setSubLabelMenu(null);
                       showToast(`已隐藏「${label}」`);
@@ -7107,7 +7508,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       applyDailyPreset(style.dailyPreset);
                     } else {
                       updateCurrentTransform({ x: 0, y: 0, scale: resetScale, rotation: 0 });
-                      setStyle(prev => ({ ...prev, calX: 50, calY: 80, headerScale: 1, bodyScale: 1 }));
+                      setBaseStyle(prev => ({ ...prev, calX: 50, calY: 80, headerScale: 1, bodyScale: 1 }));
                     }
                   }}
                   className="p-2.5 bg-black/50 text-white rounded-full hover:bg-black/70 transition-colors backdrop-blur-sm shadow-lg border border-white/10"
@@ -7189,7 +7590,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       {idx + 1}
                     </span>
                     <span className="pointer-events-none absolute bottom-0 inset-x-0 bg-black/65 text-white text-[9px] font-bold font-mono leading-tight py-0.5 text-center">
-                      {calendarMode === 'daily' ? `${img.month}/${img.day}` : `${img.month}月`}{sideSuffix}
+                      {calendarMode === 'daily' ? `${img.month}/${img.day}` : img.isCover ? '封面' : `${img.month}月`}{sideSuffix}
                     </span>
                   </MotionReorderItem>
                 ))}

@@ -6,7 +6,8 @@ export interface VaultItem {
   year: number;
   month: number; // 1..12
   day?: number; // 1..31 for daily
-  dateKey: string; // 'YYYY-MM' or 'YYYY-MM-DD'
+  isCover?: boolean;
+  dateKey: string; // 'YYYY-MM', 'YYYY-00-封面', or 'YYYY-MM-DD'
   ext: 'jpg' | 'png';
   width: number;
   height: number;
@@ -34,8 +35,17 @@ const openVaultDB = (): Promise<IDBDatabase> => {
   });
 };
 
-export const formatDateKey = (kind: VaultKind, year: number, month: number, day?: number): string => {
+export const formatDateKey = (
+  kind: VaultKind,
+  year: number,
+  month: number,
+  day?: number,
+  isCover?: boolean
+): string => {
   const y = String(year).padStart(4, '0');
+  if (isCover && kind === 'monthly') {
+    return `${y}-00-封面`;
+  }
   const m = String(month).padStart(2, '0');
   if (kind === 'daily') {
     const d = String(day ?? 1).padStart(2, '0');
@@ -47,7 +57,9 @@ export const formatDateKey = (kind: VaultKind, year: number, month: number, day?
 export const sortVaultItems = (items: VaultItem[]): VaultItem[] => {
   return [...items].sort((a, b) => {
     if (a.year !== b.year) return a.year - b.year;
-    if (a.month !== b.month) return a.month - b.month;
+    const ma = a.isCover ? 0 : a.month;
+    const mb = b.isCover ? 0 : b.month;
+    if (ma !== mb) return ma - mb;
     const da = a.day ?? 0;
     const db = b.day ?? 0;
     if (da !== db) return da - db;
