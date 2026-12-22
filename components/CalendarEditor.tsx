@@ -1,8 +1,9 @@
-import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
-import { AnimatePresence, motion, Reorder } from 'framer-motion';
+import React, { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from 'react';
+import { AnimatePresence, motion, Reorder, useMotionValue, animate } from 'framer-motion';
 
 const MotionReorderGroup = Reorder.Group as unknown as React.ComponentType<any>;
 const MotionReorderItem = Reorder.Item as unknown as React.ComponentType<any>;
+const VAULT_REORDER_SPRING = { type: 'spring' as const, stiffness: 340, damping: 33, mass: 0.85 };
 import {
   ArrowLeft,
   Upload,
@@ -41,13 +42,20 @@ import {
   Italic,
   Underline,
   Undo2,
-  Redo2
+  Redo2,
+  Pencil
 } from 'lucide-react';
 import {
   VaultItem,
   VaultKind,
+  VaultEditablePhoto,
+  VaultEditableCardData,
   formatDateKey,
+  getVaultItemSide,
+  sortVaultItems,
   saveVaultItem,
+  updateVaultSortOrders,
+  resetVaultSortOrderByKind,
   getAllVaultItems,
   deleteVaultItem,
   clearVaultByKind
@@ -419,6 +427,16 @@ const SHARED_BASE_STYLE_KEYS: Array<keyof CalendarStyleState> = [
   'textOpacity',
   'textSaturation',
   'autoContrastOverlap',
+];
+
+const PER_CARD_BASE_KEYS: Array<keyof CalendarStyleState> = [
+  ...SHARED_BASE_STYLE_KEYS,
+  'coverShowText',
+  'coverShowYear',
+  'coverShowMonth',
+  'coverShowCustomText',
+  'coverTitle',
+  'coverCustomText',
 ];
 
 // Fixed Daily Calendar size: 88 x 107 mm (exact ratio at 24px/mm ≈ 610 DPI)
@@ -1563,6 +1581,32 @@ const resolveCardStyle = (
   return { ...base, ...patch };
 };
 
+const cloneCalendarStyle = (src: CalendarStyleState): CalendarStyleState => ({
+  ...src,
+  customMarkedDates: [...src.customMarkedDates],
+  excludedHolidayDates: [...src.excludedHolidayDates],
+  excludedSubLabelDates: src.excludedSubLabelDates ? [...src.excludedSubLabelDates] : [],
+  asciiCard: src.asciiCard ? { ...src.asciiCard } : undefined,
+});
+
+const splitPerCardAndSideStyle = (
+  fullStyle: CalendarStyleState
+): { perCardPatch: Partial<CalendarStyleState>; sidePatch: Partial<CalendarStyleState> } => {
+  const cloned = cloneCalendarStyle(fullStyle);
+  const perCardKeySet = new Set<keyof CalendarStyleState>(PER_CARD_BASE_KEYS);
+  const perCardPatch: Partial<CalendarStyleState> = {};
+  const sidePatch: Partial<CalendarStyleState> = {};
+  (Object.keys(cloned) as Array<keyof CalendarStyleState>).forEach((k) => {
+    const val = cloned[k];
+    if (perCardKeySet.has(k)) {
+      (perCardPatch as Record<string, unknown>)[k] = val;
+    } else {
+      (sidePatch as Record<string, unknown>)[k] = val;
+    }
+  });
+  return { perCardPatch, sidePatch };
+};
+
 interface EditorSnapshot {
   calendarMode: VaultKind;
   activeSide: CardSide;
@@ -1771,6 +1815,8 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   const [isVaultOpen, setIsVaultOpen] = useState<boolean>(false);
   const [vaultTab, setVaultTab] = useState<VaultKind>('monthly');
   const [vaultSelectedIds, setVaultSelectedIds] = useState<string[]>([]);
+  const [vaultDragId, setVaultDragId] = useState<string | null>(null);
+  const [vaultSettlingId, setVaultSettlingId] = useState<string | null>(null);
   const [isCropModalOpen, setIsCropModalOpen] = useState<boolean>(false);
   const [cropModalBatchMode, setCropModalBatchMode] = useState<boolean>(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -1779,6 +1825,28 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   const canvasWrapRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const thumbDragHappenedRef = useRef(false);
+  const vaultDragHappenedRef = useRef(false);
+  const vaultGridRef = useRef<HTMLDivElement>(null);
+  const vaultScrollRef = useRef<HTMLDivElement>(null);
+  const vaultCardElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const vaultDragX = useMotionValue(0);
+  const vaultDragY = useMotionValue(0);
+  const vaultDragSessionRef = useRef<{
+    id: string;
+    kind: VaultKind;
+    startClientX: number;
+    startClientY: number;
+    curClientX: number;
+    curClientY: number;
+    grabOffsetX: number;
+    grabOffsetY: number;
+    cardW: number;
+    cardH: number;
+    active: boolean;
+    didReorder: boolean;
+  } | null>(null);
+  const vaultItemsRef = useRef<VaultItem[]>([]);
+  vaultItemsRef.current = vaultItems;
   const dragStartRef = useRef({ x: 0, y: 0, startPhotoX: 0, startPhotoY: 0, startCalX: 50, startCalY: 80 });
   const dragMovedRef = useRef(false);
   const dragPhotoIdRef = useRef<string | null>(null);
@@ -4616,17 +4684,97 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
 
   const sideSuffix = activeSide === 'back' ? '-背面' : '';
 
-  const sortVaultItemsChronologically = (list: VaultItem[]) =>
-    [...list].sort((a, b) => {
-      if (a.year !== b.year) return a.year - b.year;
-      const ma = a.isCover ? 0 : a.month;
-      const mb = b.isCover ? 0 : b.month;
-      if (ma !== mb) return ma - mb;
-      const ad = a.day ?? 0;
-      const bd = b.day ?? 0;
-      if (ad !== bd) return ad - bd;
-      return a.dateKey.localeCompare(b.dateKey);
-    });
+  const blobFromImageSource = async (
+    url: string,
+    fallbackImg?: HTMLImageElement,
+    mimeType = 'image/jpeg'
+  ): Promise<Blob | null> => {
+    try {
+      const res = await fetch(url);
+      if (res.ok) return await res.blob();
+    } catch {
+      // fallback below
+    }
+    if (!fallbackImg) return null;
+    const w = fallbackImg.naturalWidth || fallbackImg.width || 1;
+    const h = fallbackImg.naturalHeight || fallbackImg.height || 1;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const cx = c.getContext('2d');
+    if (!cx) return null;
+    cx.drawImage(fallbackImg, 0, 0, w, h);
+    const outMime = mimeType === 'image/png' ? 'image/png' : 'image/jpeg';
+    return new Promise<Blob | null>((resolve) =>
+      c.toBlob(resolve, outMime, outMime === 'image/jpeg' ? 0.95 : undefined)
+    );
+  };
+
+  const serializePhotoForVault = async (
+    imgItem: CalendarImageItem
+  ): Promise<VaultEditablePhoto | undefined> => {
+    const origBlob = await blobFromImageSource(imgItem.origSrc, imgItem.img, imgItem.mimeType);
+    if (!origBlob) return undefined;
+    let croppedBlob: Blob | undefined;
+    if (imgItem.cropRect && imgItem.src && imgItem.src !== imgItem.origSrc) {
+      const fetched = await blobFromImageSource(imgItem.src, imgItem.img, imgItem.mimeType);
+      if (fetched) croppedBlob = fetched;
+    }
+    return {
+      id: imgItem.id,
+      name: imgItem.name,
+      origBlob,
+      croppedBlob,
+      cropRect: imgItem.cropRect ?? null,
+      origWidth: imgItem.origWidth,
+      origHeight: imgItem.origHeight,
+      width: imgItem.width,
+      height: imgItem.height,
+      mimeType: imgItem.mimeType,
+      transform: { ...imgItem.transform },
+    };
+  };
+
+  const buildEditableCardPayload = async (
+    targetImg: CalendarImageItem | null,
+    year: number,
+    month: number,
+    day: number,
+    isCoverFlag: boolean,
+    transform: PhotoTransform,
+    cardStyle: CalendarStyleState
+  ): Promise<VaultEditableCardData> => {
+    const isCollage = (cardStyle.photoLayoutMode ?? 'single') === 'collage';
+    let photo: VaultEditablePhoto | undefined;
+    let collagePhotos: VaultEditablePhoto[] | undefined;
+
+    if (isCollage) {
+      const slotCount = COLLAGE_LAYOUTS.find(c => c.value === (cardStyle.collageLayout ?? '2h'))?.slots ?? 2;
+      const serialized = await Promise.all(images.slice(0, slotCount).map(serializePhotoForVault));
+      const valid = serialized.filter((p): p is VaultEditablePhoto => Boolean(p));
+      if (valid.length > 0) collagePhotos = valid;
+    } else if (targetImg) {
+      photo = await serializePhotoForVault(targetImg);
+    }
+
+    return {
+      side: activeSide,
+      kind: calendarMode,
+      year,
+      month,
+      day,
+      isCover: isCoverFlag,
+      sizePresetId,
+      monthlySize: { ...monthlySize },
+      customRatioW,
+      customRatioH,
+      isCustomSize,
+      style: cloneCalendarStyle(cardStyle),
+      defaultTransform: { ...transform },
+      photo,
+      collagePhotos,
+    };
+  };
 
   const handleSaveCurrentToVault = async () => {
     setIsProcessing(true);
@@ -4648,9 +4796,19 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       if (rendered) {
         const ext = saveMime === 'image/png' ? 'png' : 'jpg';
         const dateKey = `${formatDateKey(calendarMode, currentYear, currentMonth, currentDay, activeCardIsCover)}${sideSuffix}`;
+        const editable = await buildEditableCardPayload(
+          activeImage,
+          currentYear,
+          currentMonth,
+          currentDay,
+          activeCardIsCover,
+          currentTransform,
+          cardStyle
+        );
         const item: VaultItem = {
           id: `${calendarMode}_${dateKey}`,
           kind: calendarMode,
+          side: activeSide,
           year: currentYear,
           month: activeCardIsCover ? 0 : currentMonth,
           day: calendarMode === 'daily' ? currentDay : undefined,
@@ -4662,6 +4820,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           createdAt: Date.now(),
           blob: rendered.blob,
           thumbDataUrl: rendered.thumbDataUrl,
+          editable,
         };
         await saveVaultItem(item);
         const refreshed = await getAllVaultItems();
@@ -4698,9 +4857,19 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
         );
         if (rendered) {
           const dateKey = `${formatDateKey(calendarMode, imgItem.year, imgItem.month, imgItem.day, isCov)}${sideSuffix}`;
+          const editable = await buildEditableCardPayload(
+            imgItem,
+            imgItem.year,
+            imgItem.month,
+            imgItem.day,
+            isCov,
+            imgItem.transform,
+            cardStyle
+          );
           await saveVaultItem({
             id: `${calendarMode}_${dateKey}`,
             kind: calendarMode,
+            side: activeSide,
             year: imgItem.year,
             month: isCov ? 0 : imgItem.month,
             day: calendarMode === 'daily' ? imgItem.day : undefined,
@@ -4712,12 +4881,13 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
             createdAt: Date.now() + i,
             blob: rendered.blob,
             thumbDataUrl: rendered.thumbDataUrl,
+            editable,
           });
         }
       }
       const refreshed = await getAllVaultItems();
       setVaultItems(refreshed);
-      showToast(`已批量存入 ${images.length} 张到${calendarMode === 'daily' ? '日历' : '月历'}仓库`);
+      showToast(`已批量存入 ${images.length} 张${activeSide === 'back' ? '背面' : '正面'}到${calendarMode === 'daily' ? '日历' : '月历'}仓库`);
     } finally {
       setIsProcessing(false);
       setExportProgress('');
@@ -4816,7 +4986,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   };
 
   const handleExportVaultZip = async (kind: VaultKind) => {
-    const items = sortVaultItemsChronologically(kind === 'daily' ? dailyVaultItems : monthlyVaultItems);
+    const items = sortVaultItems(kind === 'daily' ? dailyVaultItems : monthlyVaultItems);
     if (items.length === 0) return;
     if (!window.JSZip) {
       showToast('ZIP 库未加载完成');
@@ -4826,8 +4996,10 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
     setExportProgress('打包中...');
     try {
       const zip = new window.JSZip();
-      items.forEach((item) => {
-        zip.file(`${item.dateKey}.${item.ext}`, item.blob);
+      const padLen = Math.max(2, String(items.length).length);
+      items.forEach((item, idx) => {
+        const seq = String(idx + 1).padStart(padLen, '0');
+        zip.file(`${seq}_${item.dateKey}.${item.ext}`, item.blob);
       });
       const content = await zip.generateAsync({ type: 'blob' });
       const url = URL.createObjectURL(content);
@@ -4838,7 +5010,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       link.click();
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
-      showToast(`已导出 ${items.length} 张卡片为 ZIP`);
+      showToast(`已按当前排序导出 ${items.length} 张卡片为 ZIP`);
     } finally {
       setIsProcessing(false);
       setExportProgress('');
@@ -4846,11 +5018,10 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   };
 
   const handleExportVaultPdf = async (kind: VaultKind, onlySelected = false) => {
-    const source = kind === 'daily' ? dailyVaultItems : monthlyVaultItems;
-    const filtered = onlySelected
-      ? source.filter((item) => vaultSelectedIds.includes(item.id))
-      : source;
-    const items = sortVaultItemsChronologically(filtered);
+    const orderedSource = sortVaultItems(kind === 'daily' ? dailyVaultItems : monthlyVaultItems);
+    const items = onlySelected
+      ? orderedSource.filter((item) => vaultSelectedIds.includes(item.id))
+      : orderedSource;
     if (items.length === 0) {
       showToast(onlySelected ? '请先勾选要合并导出的卡片' : '当前仓库暂无卡片');
       return;
@@ -4871,13 +5042,424 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       const suffix = onlySelected ? `合并_${items.length}页` : '完整版';
       const filename = `${baseName}_${suffix}_${dpiTag}_${formatDateKey('daily', now.getFullYear(), now.getMonth() + 1, now.getDate())}.pdf`;
       await downloadLosslessPdf(pages, filename, pdfDpiPreset);
-      showToast(`已导出 ${items.length} 页 PDF（${presetLabel}）`);
+      showToast(`已按当前排序导出 ${items.length} 页 PDF（${presetLabel}）`);
     } catch {
       showToast('PDF 合成失败，请重试');
     } finally {
       setIsProcessing(false);
       setExportProgress('');
     }
+  };
+
+  const restorePhotoFromVault = async (
+    vp: VaultEditablePhoto,
+    targetYear: number,
+    targetMonth: number,
+    targetDay: number,
+    targetIsCover: boolean,
+    customStyle?: Partial<CalendarStyleState>
+  ): Promise<CalendarImageItem | null> => {
+    if (!vp.origBlob) return null;
+    const origSrc = URL.createObjectURL(vp.origBlob);
+    allocatedBlobUrlsRef.current.add(origSrc);
+    const origImg = await loadHtmlImage(origSrc);
+    if (!origImg) {
+      safeRevokeUrl(origSrc);
+      allocatedBlobUrlsRef.current.delete(origSrc);
+      return null;
+    }
+
+    let activeSrc = origSrc;
+    let activeImg = origImg;
+    if (vp.croppedBlob && vp.cropRect) {
+      const cSrc = URL.createObjectURL(vp.croppedBlob);
+      allocatedBlobUrlsRef.current.add(cSrc);
+      const cImg = await loadHtmlImage(cSrc);
+      if (cImg) {
+        activeSrc = cSrc;
+        activeImg = cImg;
+      } else {
+        safeRevokeUrl(cSrc);
+        allocatedBlobUrlsRef.current.delete(cSrc);
+      }
+    }
+
+    const { thumbSrc, previewSrc, previewImg } = await buildThumbAndPreview(activeImg, activeSrc);
+    if (previewSrc.startsWith('blob:')) {
+      allocatedBlobUrlsRef.current.add(previewSrc);
+    }
+
+    return {
+      id: vp.id || `vault-edit-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name: vp.name || 'vault-card.png',
+      src: activeSrc,
+      origSrc,
+      origWidth: vp.origWidth || origImg.naturalWidth,
+      origHeight: vp.origHeight || origImg.naturalHeight,
+      thumbSrc,
+      previewSrc,
+      previewImg,
+      img: activeImg,
+      width: vp.width || activeImg.naturalWidth,
+      height: vp.height || activeImg.naturalHeight,
+      mimeType: vp.mimeType || 'image/jpeg',
+      cropRect: vp.cropRect ?? null,
+      year: targetYear,
+      month: targetMonth,
+      day: targetDay,
+      isCover: targetIsCover,
+      customStyle,
+      transform: { ...vp.transform },
+    };
+  };
+
+  const handleEditVaultCard = async (item: VaultItem) => {
+    const ed = item.editable;
+    const targetSide: CardSide = ed?.side ?? getVaultItemSide(item);
+    const targetKind: VaultKind = item.kind;
+    const targetYear = ed?.year ?? item.year;
+    const targetMonth = ed ? ed.month : (item.isCover ? 1 : Math.max(1, item.month));
+    const targetDay = ed?.day ?? (item.day ?? 1);
+    const targetIsCover = ed ? ed.isCover : Boolean(item.isCover);
+
+    const setTargetStyle = targetSide === 'front' ? setFrontStyle : setBackStyle;
+    const setTargetSlotStyles = targetSide === 'front' ? setFrontSlotStyles : setBackSlotStyles;
+    const setTargetImages = targetSide === 'front' ? setFrontImages : setBackImages;
+    const setTargetActiveId = targetSide === 'front' ? setFrontActiveImageId : setBackActiveImageId;
+    const setTargetDefaultTransform = targetSide === 'front' ? setFrontDefaultTransform : setBackDefaultTransform;
+    const setTargetDefaultIsCover = targetSide === 'front' ? setFrontDefaultIsCover : setBackDefaultIsCover;
+
+    setCalendarMode(targetKind);
+    setVaultTab(targetKind);
+    setActiveSide(targetSide);
+
+    if (targetKind === 'monthly' && ed) {
+      if (ed.sizePresetId) setSizePresetId(ed.sizePresetId);
+      if (ed.monthlySize) setMonthlySize({ ...ed.monthlySize });
+      if (typeof ed.customRatioW === 'number') setCustomRatioW(ed.customRatioW);
+      if (typeof ed.customRatioH === 'number') setCustomRatioH(ed.customRatioH);
+      if (typeof ed.isCustomSize === 'boolean') setIsCustomSize(ed.isCustomSize);
+    }
+
+    if (ed) {
+      const fullStyle = cloneCalendarStyle(ed.style as CalendarStyleState);
+      const { perCardPatch, sidePatch } = splitPerCardAndSideStyle(fullStyle);
+      setTargetStyle(prev => ({ ...prev, ...sidePatch }));
+      setTargetDefaultTransform({ ...ed.defaultTransform });
+      setDefaultYear(targetYear);
+      setDefaultMonth(targetMonth);
+      setDefaultDay(targetDay);
+      setTargetDefaultIsCover(targetKind === 'monthly' && targetIsCover);
+
+      if (ed.collagePhotos && ed.collagePhotos.length > 0) {
+        const restoredList = (
+          await Promise.all(
+            ed.collagePhotos.map((vp, idx) =>
+              restorePhotoFromVault(
+                vp,
+                targetYear,
+                targetMonth,
+                targetDay,
+                targetIsCover,
+                idx === 0 ? perCardPatch : undefined
+              )
+            )
+          )
+        ).filter((it): it is CalendarImageItem => it !== null);
+        if (restoredList.length > 0) {
+          setTargetImages(restoredList);
+          setTargetActiveId(restoredList[0].id);
+        }
+      } else if (ed.photo) {
+        const restored = await restorePhotoFromVault(
+          ed.photo,
+          targetYear,
+          targetMonth,
+          targetDay,
+          targetIsCover,
+          perCardPatch
+        );
+        if (restored) {
+          const isSameSlot = (it: CalendarImageItem) =>
+            targetKind === 'monthly' && targetIsCover
+              ? Boolean(it.isCover)
+              : !it.isCover &&
+                it.year === targetYear &&
+                it.month === targetMonth &&
+                (targetKind === 'daily' ? it.day === targetDay : true);
+
+          setTargetImages(prev => {
+            const byIdIdx = prev.findIndex(it => it.id === restored.id);
+            if (byIdIdx >= 0) {
+              const next = [...prev];
+              next[byIdIdx] = restored;
+              return next;
+            }
+            const slotIdx = prev.findIndex(isSameSlot);
+            if (slotIdx >= 0) {
+              const next = [...prev];
+              next[slotIdx] = restored;
+              return next;
+            }
+            if (targetKind === 'monthly' && targetIsCover) {
+              return [restored, ...prev.slice(0, 12)];
+            }
+            if (targetKind === 'monthly' && prev.length >= 13) {
+              return [...prev.slice(0, 12), restored];
+            }
+            return [...prev, restored];
+          });
+          setTargetActiveId(restored.id);
+        }
+      } else {
+        const slotKey = `${targetKind}:${targetIsCover ? 'cover' : formatDateKey(targetKind, targetYear, targetMonth, targetDay)}`;
+        setTargetSlotStyles(prev => ({ ...prev, [slotKey]: perCardPatch }));
+        setTargetActiveId(null);
+      }
+      setIsVaultOpen(false);
+      showToast(`已载入 ${item.dateKey}，可继续编辑`);
+      return;
+    }
+
+    // Fallback for legacy Vault items saved before editable metadata existed
+    const origSrc = URL.createObjectURL(item.blob);
+    allocatedBlobUrlsRef.current.add(origSrc);
+    const fullImg = await loadHtmlImage(origSrc);
+    if (!fullImg) {
+      safeRevokeUrl(origSrc);
+      allocatedBlobUrlsRef.current.delete(origSrc);
+      showToast('无法加载该仓库图片');
+      return;
+    }
+    const { thumbSrc, previewSrc, previewImg } = await buildThumbAndPreview(fullImg, origSrc);
+    if (previewSrc.startsWith('blob:')) allocatedBlobUrlsRef.current.add(previewSrc);
+
+    const legacyItem: CalendarImageItem = {
+      id: `vault-legacy-${item.id}-${Date.now()}`,
+      name: `${item.dateKey}.${item.ext}`,
+      src: origSrc,
+      origSrc,
+      origWidth: fullImg.naturalWidth,
+      origHeight: fullImg.naturalHeight,
+      thumbSrc,
+      previewSrc,
+      previewImg,
+      img: fullImg,
+      width: fullImg.naturalWidth,
+      height: fullImg.naturalHeight,
+      mimeType: item.ext === 'png' ? 'image/png' : 'image/jpeg',
+      cropRect: null,
+      year: targetYear,
+      month: targetMonth,
+      day: targetDay,
+      isCover: targetIsCover,
+      customStyle: { showCalendar: false },
+      transform: { x: 0, y: 0, scale: 1, rotation: 0 },
+    };
+    setTargetImages(prev => [...prev, legacyItem]);
+    setTargetActiveId(legacyItem.id);
+    setDefaultYear(targetYear);
+    setDefaultMonth(targetMonth);
+    setDefaultDay(targetDay);
+    setTargetDefaultIsCover(targetKind === 'monthly' && targetIsCover);
+    setIsVaultOpen(false);
+    showToast(`已将旧版缓存 ${item.dateKey} 载入编辑器`);
+  };
+
+  const applyVaultLiveReorder = useCallback((kind: VaultKind, fromId: string, toId: string) => {
+    if (fromId === toId) return;
+    setVaultItems(prev => {
+      const currentOrdered = sortVaultItems(prev.filter(v => v.kind === kind));
+      const fromIdx = currentOrdered.findIndex(v => v.id === fromId);
+      const toIdx = currentOrdered.findIndex(v => v.id === toId);
+      if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return prev;
+
+      const reordered = [...currentOrdered];
+      const [moved] = reordered.splice(fromIdx, 1);
+      reordered.splice(toIdx, 0, moved);
+      const orderMap = new Map(reordered.map((it, idx) => [it.id, idx]));
+
+      return sortVaultItems(
+        prev.map(it =>
+          it.kind === kind && orderMap.has(it.id)
+            ? { ...it, sortOrder: orderMap.get(it.id) }
+            : it
+        )
+      );
+    });
+  }, []);
+
+  const syncVaultDragVisualOffset = useCallback(() => {
+    const session = vaultDragSessionRef.current;
+    if (!session || !session.active) return;
+    const el = vaultCardElsRef.current.get(session.id);
+    const gridEl = vaultGridRef.current;
+    if (!el || !gridEl) return;
+    const gridRect = gridEl.getBoundingClientRect();
+    vaultDragX.set(session.curClientX - session.grabOffsetX - (gridRect.left + el.offsetLeft));
+    vaultDragY.set(session.curClientY - session.grabOffsetY - (gridRect.top + el.offsetTop));
+  }, [vaultDragX, vaultDragY]);
+
+  useLayoutEffect(() => {
+    syncVaultDragVisualOffset();
+  }, [vaultItems, vaultTab, syncVaultDragVisualOffset]);
+
+  useEffect(() => {
+    if (!isVaultOpen) {
+      vaultDragSessionRef.current = null;
+      setVaultDragId(null);
+      setVaultSettlingId(null);
+      vaultDragX.set(0);
+      vaultDragY.set(0);
+    }
+  }, [isVaultOpen, vaultDragX, vaultDragY]);
+
+  const handleVaultCardPointerDown = (
+    e: React.PointerEvent<HTMLDivElement>,
+    itemId: string,
+    kind: VaultKind
+  ) => {
+    if (e.button !== 0) return;
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest('button')) return;
+    if (e.pointerType === 'touch' && !targetEl?.closest('[data-vault-grip]')) return;
+
+    const cardEl = vaultCardElsRef.current.get(itemId);
+    const gridEl = vaultGridRef.current;
+    if (!cardEl || !gridEl) return;
+
+    vaultDragX.stop();
+    vaultDragY.stop();
+    vaultDragX.set(0);
+    vaultDragY.set(0);
+    setVaultSettlingId(null);
+
+    const gridRect = gridEl.getBoundingClientRect();
+    const homeLeft = gridRect.left + cardEl.offsetLeft;
+    const homeTop = gridRect.top + cardEl.offsetTop;
+
+    vaultDragSessionRef.current = {
+      id: itemId,
+      kind,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      curClientX: e.clientX,
+      curClientY: e.clientY,
+      grabOffsetX: e.clientX - homeLeft,
+      grabOffsetY: e.clientY - homeTop,
+      cardW: cardEl.offsetWidth,
+      cardH: cardEl.offsetHeight,
+      active: false,
+      didReorder: false,
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      const session = vaultDragSessionRef.current;
+      if (!session) return;
+      session.curClientX = ev.clientX;
+      session.curClientY = ev.clientY;
+
+      if (!session.active) {
+        const dist = Math.hypot(ev.clientX - session.startClientX, ev.clientY - session.startClientY);
+        if (dist < 5) return;
+        session.active = true;
+        vaultDragHappenedRef.current = true;
+        setVaultDragId(session.id);
+        window.getSelection()?.removeAllRanges();
+      }
+
+      // Gentle auto-scroll when dragging near top/bottom of Vault viewport
+      const scrollEl = vaultScrollRef.current;
+      if (scrollEl) {
+        const sr = scrollEl.getBoundingClientRect();
+        if (ev.clientY < sr.top + 48) {
+          scrollEl.scrollTop -= Math.min(18, Math.round((sr.top + 48 - ev.clientY) * 0.35));
+        } else if (ev.clientY > sr.bottom - 48) {
+          scrollEl.scrollTop += Math.min(18, Math.round((ev.clientY - (sr.bottom - 48)) * 0.35));
+        }
+      }
+
+      syncVaultDragVisualOffset();
+
+      const gridNode = vaultGridRef.current;
+      if (!gridNode) return;
+      const gRect = gridNode.getBoundingClientRect();
+      const centerX = ev.clientX - session.grabOffsetX + session.cardW / 2 - gRect.left;
+      const centerY = ev.clientY - session.grabOffsetY + session.cardH / 2 - gRect.top;
+
+      const currentOrdered = sortVaultItems(vaultItemsRef.current.filter(v => v.kind === session.kind));
+      const fromIdx = currentOrdered.findIndex(v => v.id === session.id);
+      if (fromIdx < 0) return;
+
+      for (let i = 0; i < currentOrdered.length; i++) {
+        if (i === fromIdx) continue;
+        const candidate = currentOrdered[i];
+        const slotEl = vaultCardElsRef.current.get(candidate.id);
+        if (!slotEl) continue;
+        const sx = slotEl.offsetLeft;
+        const sy = slotEl.offsetTop;
+        const sw = slotEl.offsetWidth;
+        const sh = slotEl.offsetHeight;
+        if (centerX >= sx && centerX <= sx + sw && centerY >= sy && centerY <= sy + sh) {
+          session.didReorder = true;
+          applyVaultLiveReorder(session.kind, session.id, candidate.id);
+          break;
+        }
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+    };
+
+    const onPointerUp = () => {
+      cleanup();
+      const session = vaultDragSessionRef.current;
+      vaultDragSessionRef.current = null;
+      if (!session || !session.active) return;
+
+      const releasedId = session.id;
+      setVaultSettlingId(releasedId);
+      setVaultDragId(null);
+
+      if (session.didReorder) {
+        const finalOrdered = sortVaultItems(vaultItemsRef.current.filter(v => v.kind === session.kind));
+        const updates = finalOrdered.map((it, idx) => ({ id: it.id, sortOrder: idx }));
+        void updateVaultSortOrders(updates);
+      }
+
+      Promise.all([
+        animate(vaultDragX, 0, VAULT_REORDER_SPRING),
+        animate(vaultDragY, 0, VAULT_REORDER_SPRING),
+      ]).then(() => {
+        setVaultSettlingId(prev => (prev === releasedId ? null : prev));
+      });
+
+      setTimeout(() => {
+        vaultDragHappenedRef.current = false;
+      }, 80);
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+  };
+
+  const handleResetVaultOrder = async (kind: VaultKind) => {
+    await resetVaultSortOrderByKind(kind);
+    setVaultItems(prev =>
+      sortVaultItems(
+        prev.map(it => {
+          if (it.kind !== kind) return it;
+          const next = { ...it };
+          delete next.sortOrder;
+          return next;
+        })
+      )
+    );
+    showToast('已按同月/同日 正面 → 背面 交替排序');
   };
 
   const toggleVaultSelection = (id: string) => {
@@ -4968,7 +5550,11 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   ];
 
   const sliderClass = flatSliderClass(isDark);
-  const activeVaultList = vaultTab === 'daily' ? dailyVaultItems : monthlyVaultItems;
+  const activeVaultList = useMemo(
+    () => sortVaultItems(vaultTab === 'daily' ? dailyVaultItems : monthlyVaultItems),
+    [vaultTab, dailyVaultItems, monthlyVaultItems]
+  );
+  const hasCustomVaultOrder = activeVaultList.some(item => typeof item.sortOrder === 'number');
 
   return (
     <div className={`${embedded ? 'relative w-full h-full' : 'fixed inset-0 z-50'} ${theme.textMain} font-sans flex flex-col overflow-y-auto lg:overflow-hidden bg-transparent`}>
@@ -5058,7 +5644,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                   </div>
                   <div>
                     <h2 className={`text-sm md:text-base font-bold ${theme.textHighlight}`}>缓存仓库</h2>
-                    <p className="text-[11px] opacity-60">按制作类型分类存储，自动按日期顺序排序</p>
+                    <p className="text-[11px] opacity-60">默认按同月/同日正面→背面交替排序，支持拖拽自定义顺序与继续编辑</p>
                   </div>
                 </div>
                 <button
@@ -5102,6 +5688,17 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                         <Check size={13} />
                         {allSelected ? '取消全选' : '全选'}
                       </button>
+                      {hasCustomVaultOrder && (
+                        <button
+                          type="button"
+                          onClick={() => handleResetVaultOrder(vaultTab)}
+                          className={`px-2.5 py-1.5 rounded-xl text-xs border ${theme.border} ${theme.btnBg} transition-colors flex items-center gap-1`}
+                          title="恢复默认同月/同日正面→背面交替排序"
+                        >
+                          <RefreshCw size={13} />
+                          正反排序
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleClearVaultTab(vaultTab)}
@@ -5135,8 +5732,8 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                         className={`px-3.5 py-1.5 rounded-xl text-xs font-bold shadow flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap ${theme.primaryBtnBg}`}
                         title={
                           activeSelectedCount > 0
-                            ? '按日期顺序与所选分辨率将勾选卡片合并导出为 PDF'
-                            : '按日期顺序与所选分辨率将当前仓库全部卡片合并导出为 PDF'
+                            ? '按当前仓库顺序与所选分辨率将勾选卡片合并导出为 PDF'
+                            : '按当前仓库顺序与所选分辨率将当前仓库全部卡片合并导出为 PDF'
                         }
                       >
                         {isProcessing ? <Loader2 size={13} className="animate-spin" /> : <FileText size={13} />}
@@ -5150,7 +5747,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
               </div>
 
               {/* Vault Grid */}
-              <div className="flex-1 overflow-y-auto p-5 no-scrollbar">
+              <div ref={vaultScrollRef} className="flex-1 overflow-y-auto p-5 no-scrollbar">
                 {activeVaultList.length === 0 ? (
                   <div className={`border-2 border-dashed ${theme.border} rounded-2xl py-20 text-center opacity-60`}>
                     <Archive size={32} className="mx-auto mb-3 opacity-50" />
@@ -5162,16 +5759,50 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                 ) : (
                   <>
                     <p className="text-[11px] opacity-55 mb-3">
-                      点击卡片可勾选多张，在右上角选择分辨率预设（300–600 DPI 或无损导出）后合并导出 PDF。
+                      按住卡片即可流体拖拽调换顺序（ZIP 与 PDF 将严格按当前排序导出），点击“继续编辑”可调回编辑器修改，点击卡片可勾选多张。
                     </p>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-                      {sortVaultItemsChronologically(activeVaultList).map(item => {
+                    <div ref={vaultGridRef} className="relative grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+                      {activeVaultList.map((item, idx) => {
                         const isSelected = vaultSelectedIds.includes(item.id);
+                        const itemSide = getVaultItemSide(item);
+                        const isDragging = vaultDragId === item.id;
+                        const isSettling = vaultSettlingId === item.id;
+                        const isFloating = isDragging || isSettling;
                         return (
-                          <div
+                          <motion.div
                             key={item.id}
-                            onClick={() => toggleVaultSelection(item.id)}
-                            className={`group rounded-2xl border overflow-hidden flex flex-col cursor-pointer transition-all ${
+                            ref={(el) => {
+                              if (el) vaultCardElsRef.current.set(item.id, el);
+                              else vaultCardElsRef.current.delete(item.id);
+                            }}
+                            layout={isFloating ? false : 'position'}
+                            transition={VAULT_REORDER_SPRING}
+                            style={
+                              isFloating
+                                ? { x: vaultDragX, y: vaultDragY, zIndex: 40 }
+                                : undefined
+                            }
+                            animate={
+                              isDragging
+                                ? {
+                                    scale: 1.06,
+                                    boxShadow: '0 16px 36px -6px rgba(0, 0, 0, 0.45)',
+                                  }
+                                : {
+                                    scale: 1,
+                                    boxShadow: '0 0px 0px 0px rgba(0, 0, 0, 0)',
+                                  }
+                            }
+                            whileHover={!isDragging && !vaultDragId ? { scale: 1.02 } : undefined}
+                            whileTap={!isDragging && !vaultDragId ? { scale: 0.98 } : undefined}
+                            onPointerDown={(e) => handleVaultCardPointerDown(e, item.id, vaultTab)}
+                            onClick={() => {
+                              if (vaultDragHappenedRef.current) return;
+                              toggleVaultSelection(item.id);
+                            }}
+                            className={`group rounded-2xl border overflow-hidden flex flex-col select-none transition-colors ${
+                              isDragging ? 'cursor-grabbing' : 'cursor-grab'
+                            } ${
                               isSelected
                                 ? (isDark
                                     ? 'border-white ring-2 ring-white/40 bg-white/[0.12]'
@@ -5183,7 +5814,8 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                               <img
                                 src={item.thumbDataUrl}
                                 alt={item.dateKey}
-                                className="max-w-full max-h-full object-contain rounded shadow-md"
+                                draggable={false}
+                                className="max-w-full max-h-full object-contain rounded shadow-md pointer-events-none"
                               />
                               {/* Selection checkbox indicator */}
                               <div
@@ -5195,7 +5827,32 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                               >
                                 <Check size={12} strokeWidth={3} />
                               </div>
+                              <div className="absolute bottom-2 left-2 flex items-center gap-1 pointer-events-none">
+                                <span className="px-1.5 py-0.5 rounded-md bg-black/60 text-white/90 text-[10px] font-mono backdrop-blur-sm">
+                                  #{idx + 1}
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium backdrop-blur-sm ${
+                                    itemSide === 'back'
+                                      ? 'bg-amber-500/85 text-white'
+                                      : 'bg-black/60 text-white/90'
+                                  }`}
+                                >
+                                  {itemSide === 'back' ? '背面' : '正面'}
+                                </span>
+                              </div>
                               <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleEditVaultCard(item);
+                                  }}
+                                  className="p-1.5 rounded-lg bg-black/65 text-white hover:bg-black/85 backdrop-blur-sm"
+                                  title="继续编辑"
+                                >
+                                  <Pencil size={13} />
+                                </button>
                                 <button
                                   type="button"
                                   onClick={(e) => {
@@ -5220,11 +5877,27 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                                 </button>
                               </div>
                             </div>
-                            <div className="px-3 py-2 flex items-center justify-between gap-2">
-                              <span className="text-xs font-bold font-mono truncate">{item.dateKey}</span>
-                              <span className="text-[10px] opacity-55 uppercase shrink-0">{item.ext}</span>
+                            <div className="px-2.5 py-2 flex items-center justify-between gap-1.5">
+                              <div className="flex items-center gap-1 min-w-0">
+                                <span data-vault-grip className="touch-none p-0.5 -ml-0.5 opacity-45 hover:opacity-85 shrink-0 cursor-grab">
+                                  <GripVertical size={12} />
+                                </span>
+                                <span className="text-xs font-bold font-mono truncate">{item.dateKey}</span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleEditVaultCard(item);
+                                }}
+                                className={`shrink-0 px-2 py-1 rounded-[7px] text-[10px] font-medium border ${theme.border} ${theme.btnBg} inline-flex items-center gap-1 transition-colors`}
+                                title="载入编辑器继续编辑此卡片"
+                              >
+                                <Pencil size={10} />
+                                <span>继续编辑</span>
+                              </button>
                             </div>
-                          </div>
+                          </motion.div>
                         );
                       })}
                     </div>
