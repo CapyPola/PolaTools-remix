@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Wrench,
@@ -12,24 +12,51 @@ import {
   PanelLeftOpen,
   ArrowRight,
   Home,
+  Loader2,
 } from 'lucide-react';
 import Background from './components/Background';
 import AsciiTitleCanvas from './components/AsciiTitleCanvas';
 import GlassCard from './components/GlassCard';
 import BlogCard from './components/BlogCard';
-import GlassGenerator from './components/GlassGenerator';
-import ImageCompressor from './components/ImageCompressor';
-import CssGradientGenerator from './components/CssGradientGenerator';
-import JsonFormatter from './components/JsonFormatter';
-import Base64Converter from './components/Base64Converter';
-import PolaroidCalculator from './components/PolaroidCalculator';
-import PolaroidFrameGenerator from './components/PolaroidFrameGenerator';
-import PolaroidBackgroundGenerator from './components/PolaroidBackgroundGenerator';
-import CalendarEditor from './components/CalendarEditor';
-import ImageWatermark from './components/ImageWatermark';
-import FilmReciprocityCalculator from './components/FilmReciprocityCalculator';
-import CameraExposureCalculator from './components/CameraExposureCalculator';
 import { TOOLS_LIST, EXTERNAL_LINKS_LIST, PROFILE_CONFIG } from './constants';
+
+const toolLoaders = {
+  '9': () => import('./components/GlassGenerator'),
+  '1': () => import('./components/ImageCompressor'),
+  '4': () => import('./components/CssGradientGenerator'),
+  '2': () => import('./components/JsonFormatter'),
+  '3': () => import('./components/Base64Converter'),
+  '5': () => import('./components/PolaroidCalculator'),
+  '6': () => import('./components/PolaroidFrameGenerator'),
+  '11': () => import('./components/PolaroidBackgroundGenerator'),
+  '12': () => import('./components/CalendarEditor'),
+  '7': () => import('./components/ImageWatermark'),
+  '8': () => import('./components/FilmReciprocityCalculator'),
+  '10': () => import('./components/CameraExposureCalculator'),
+} as const;
+
+const prefetchedToolIds = new Set<string>();
+const preloadToolById = (id: string) => {
+  if (prefetchedToolIds.has(id)) return;
+  const loader = toolLoaders[id as keyof typeof toolLoaders];
+  if (loader) {
+    prefetchedToolIds.add(id);
+    void loader();
+  }
+};
+
+const GlassGenerator = lazy(toolLoaders['9']);
+const ImageCompressor = lazy(toolLoaders['1']);
+const CssGradientGenerator = lazy(toolLoaders['4']);
+const JsonFormatter = lazy(toolLoaders['2']);
+const Base64Converter = lazy(toolLoaders['3']);
+const PolaroidCalculator = lazy(toolLoaders['5']);
+const PolaroidFrameGenerator = lazy(toolLoaders['6']);
+const PolaroidBackgroundGenerator = lazy(toolLoaders['11']);
+const CalendarEditor = lazy(toolLoaders['12']);
+const ImageWatermark = lazy(toolLoaders['7']);
+const FilmReciprocityCalculator = lazy(toolLoaders['8']);
+const CameraExposureCalculator = lazy(toolLoaders['10']);
 import { ToolItem } from './types';
 import {
   glassHomeCardStyle,
@@ -106,7 +133,7 @@ const App: React.FC = () => {
     setActiveToolId(null);
   };
 
-  const renderToolById = (id: string) => {
+  const renderToolContentById = (id: string) => {
     switch (id) {
       case '9': return <GlassGenerator onBack={handleBack} isDark={isDark} embedded />;
       case '1': return <ImageCompressor onBack={handleBack} isDark={isDark} embedded />;
@@ -123,6 +150,25 @@ const App: React.FC = () => {
       default: return null;
     }
   };
+
+  const renderToolById = (id: string) => (
+    <Suspense
+      fallback={
+        <div className="w-full h-full flex items-center justify-center">
+          <div className={`flex items-center gap-2.5 px-4 py-2.5 rounded-2xl text-xs font-medium backdrop-blur-md border ${
+            isDark
+              ? 'bg-white/[0.06] border-white/[0.12] text-white/80'
+              : 'bg-white/60 border-black/[0.08] text-[#141416]'
+          }`}>
+            <Loader2 size={15} className="animate-spin opacity-80" />
+            <span>正在加载工具模块...</span>
+          </div>
+        </div>
+      }
+    >
+      {renderToolContentById(id)}
+    </Suspense>
+  );
 
   const tabs: { id: HomeTab; label: string; count: number; icon: React.ComponentType<{ size?: number; strokeWidth?: number; className?: string }> }[] = [
     { id: 'tools', label: '站内小工具', count: filteredTools.length, icon: Wrench },
@@ -245,6 +291,8 @@ const App: React.FC = () => {
                       key={item.id}
                       type="button"
                       onClick={() => handleNavigate(item.id)}
+                      onMouseEnter={() => preloadToolById(item.id)}
+                      onFocus={() => preloadToolById(item.id)}
                       title={item.title}
                       style={isActive ? glassNavActiveStyle(isDark) : undefined}
                       className={`group w-full flex items-center rounded-[10px] transition-colors duration-150 ${
@@ -472,6 +520,7 @@ const App: React.FC = () => {
                       tool={tool}
                       isDark={isDark}
                       onNavigate={handleNavigate}
+                      onPrefetch={preloadToolById}
                     />
                   ))
                 ) : (

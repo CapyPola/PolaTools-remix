@@ -8,9 +8,10 @@ interface GlassCardProps {
   tool: ToolItem;
   isDark: boolean;
   onNavigate?: (id: string) => void;
+  onPrefetch?: (id: string) => void;
 }
 
-const GlassCard: React.FC<GlassCardProps> = ({ tool, isDark, onNavigate }) => {
+const GlassCard: React.FC<GlassCardProps> = ({ tool, isDark, onNavigate, onPrefetch }) => {
   const Icon = tool.icon;
 
   // --- 样式配置区域 (在这里修改颜色和毛玻璃效果) ---
@@ -50,6 +51,12 @@ const GlassCard: React.FC<GlassCardProps> = ({ tool, isDark, onNavigate }) => {
     }
   };
 
+  const handlePrefetch = () => {
+    if (!tool.isExternal && onPrefetch) {
+      onPrefetch(tool.id);
+    }
+  };
+
   const displayHost = tool.isExternal
     ? (() => {
         try {
@@ -66,6 +73,8 @@ const GlassCard: React.FC<GlassCardProps> = ({ tool, isDark, onNavigate }) => {
       target="_blank"
       rel="noopener noreferrer"
       onClick={handleClick}
+      onMouseEnter={handlePrefetch}
+      onFocus={handlePrefetch}
       style={glassHomeCardStyle(isDark)}
       className={`group relative flex flex-col p-6 h-full transition-all duration-300
                  rounded-[26px] hover:shadow-[0_20px_50px_-12px_rgba(0,0,0,0.45)] hover:-translate-y-1

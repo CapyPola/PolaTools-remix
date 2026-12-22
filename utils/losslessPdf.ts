@@ -1,4 +1,6 @@
-import { PDFDocument } from 'pdf-lib';
+export function preloadPdfLib(): void {
+  void import('pdf-lib');
+}
 
 export type PdfDpiPreset = 'lossless' | '300' | '360' | '450' | '500' | '600';
 
@@ -122,6 +124,7 @@ export async function buildLosslessPdfBlob(
     throw new Error('没有可导出的页面');
   }
 
+  const { PDFDocument } = await import('pdf-lib');
   const pdfDoc = await PDFDocument.create();
   if (docTitle) {
     pdfDoc.setTitle(docTitle);

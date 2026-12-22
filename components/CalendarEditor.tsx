@@ -90,6 +90,7 @@ import {
 } from '../utils/asciiCardEffect';
 import {
   downloadLosslessPdf,
+  preloadPdfLib,
   PDF_DPI_PRESETS,
   type LosslessPdfPage,
   type PdfDpiPreset,
@@ -5305,7 +5306,9 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   }, [vaultItems, vaultTab, syncVaultDragVisualOffset]);
 
   useEffect(() => {
-    if (!isVaultOpen) {
+    if (isVaultOpen) {
+      preloadPdfLib();
+    } else {
       vaultDragSessionRef.current = null;
       setVaultDragId(null);
       setVaultSettlingId(null);
