@@ -159,6 +159,14 @@
       html, body, .font-sans {
         font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Plus Jakarta Sans", "PingFang SC", "Microsoft YaHei", sans-serif;
       }
+      html, body {
+        -ms-overflow-style: none;
+        scrollbar-width: none;
+      }
+      html::-webkit-scrollbar,
+      body::-webkit-scrollbar {
+        display: none;
+      }
       body {
         background-color: #0f172a;
         color: #f8fafc;
@@ -195,6 +203,15 @@
       .no-scrollbar {
         -ms-overflow-style: none;
         scrollbar-width: none;
+      }
+      @media (max-width: 1023px) {
+        .mobile-no-scrollbar::-webkit-scrollbar {
+          display: none;
+        }
+        .mobile-no-scrollbar {
+          -ms-overflow-style: none;
+          scrollbar-width: none;
+        }
       }
       select {
         appearance: none;

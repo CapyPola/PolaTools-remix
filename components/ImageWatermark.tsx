@@ -878,7 +878,8 @@ const ImageWatermark: React.FC<ImageWatermarkProps> = ({ onBack, isDark, embedde
           animation: img-switch-pop 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
         }
       `}</style>
-      <header className={`relative z-20 h-16 flex items-center justify-between px-4 md:px-6 shrink-0 ${embedded ? 'lg:hidden' : ''}`} 
+      {!embedded && (
+      <header className="relative z-20 h-16 flex items-center justify-between px-4 md:px-6 shrink-0" 
         style={glassHeaderStyle(isDark)}>
             <div className="flex items-center gap-3">
                 <button 
@@ -911,6 +912,7 @@ const ImageWatermark: React.FC<ImageWatermarkProps> = ({ onBack, isDark, embedde
                 </button>
             </div>
       </header>
+      )}
 
       <div className="relative z-10 flex flex-1 flex-col lg:flex-row min-h-0 w-full">
         
@@ -976,7 +978,7 @@ const ImageWatermark: React.FC<ImageWatermarkProps> = ({ onBack, isDark, embedde
                 </div>
  
                 <div className={`absolute inset-0 flex flex-col transition-all duration-300 overflow-y-auto custom-scrollbar ${activeTab === 'layers' ? 'opacity-100 z-10 translate-x-0' : 'opacity-0 z-0 translate-x-4 pointer-events-none'}`}>
-                    <div className="p-4 md:p-5 space-y-4">
+                    <div className="p-4 pb-20 md:p-5 lg:pb-5 space-y-4">
                     <CollapsibleSection
                       title="图层"
                       isDark={isDark}
@@ -1167,14 +1169,14 @@ const ImageWatermark: React.FC<ImageWatermarkProps> = ({ onBack, isDark, embedde
             style={glassPreviewStyle(isDark)}
          >
             {embedded && (
-              <div className="hidden lg:flex items-center justify-between px-5 py-3 shrink-0 z-30">
-                <span className={`text-xs font-medium tracking-wide ${theme.textMuted}`}>水印预览</span>
-                <div className="flex items-center gap-2">
+              <div className="flex items-center justify-between px-3 py-2 lg:px-5 lg:py-3 gap-2 shrink-0 z-30">
+                <span className={`text-xs font-medium tracking-wide whitespace-nowrap ${theme.textMuted}`}>水印预览</span>
+                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={handleDownloadSingle}
                     disabled={!activeImage}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-[8px] ${theme.btnBg} flex items-center gap-1.5 disabled:opacity-45`}
+                    className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-[8px] whitespace-nowrap ${theme.btnBg} flex items-center gap-1.5 disabled:opacity-45`}
                   >
                     <Download size={13} /> <span>保存当前</span>
                   </button>
@@ -1182,7 +1184,7 @@ const ImageWatermark: React.FC<ImageWatermarkProps> = ({ onBack, isDark, embedde
                     type="button"
                     onClick={handleBatchDownload}
                     disabled={images.length === 0 || isProcessing}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-[8px] ${theme.primaryBtn} flex items-center gap-1.5 disabled:opacity-45`}
+                    className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-[8px] whitespace-nowrap ${theme.primaryBtn} flex items-center gap-1.5 disabled:opacity-45`}
                   >
                     {isProcessing ? <Loader2 size={13} className="animate-spin" /> : <Layers size={13} />}
                     <span>批量导出 ({images.length})</span>
@@ -1190,21 +1192,23 @@ const ImageWatermark: React.FC<ImageWatermarkProps> = ({ onBack, isDark, embedde
                 </div>
               </div>
             )}
-            <div className={`absolute ${embedded ? 'top-3 lg:top-2.5' : 'top-4'} left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 rounded-[10px] p-1`} style={glassFloatingBarStyle(isDark)}>
-               <button onClick={() => setZoom(z => Math.max(0.1, z - 0.1))} className={`p-1.5 rounded-[7px] ${isDark ? 'hover:bg-white/10' : 'hover:bg-black/[0.08]'} transition-colors`}><ZoomOut size={13} /></button>
-               <span className="text-xs font-mono w-11 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
-               <button onClick={() => setZoom(z => Math.min(5, z + 0.1))} className={`p-1.5 rounded-[7px] ${isDark ? 'hover:bg-white/10' : 'hover:bg-black/[0.08]'} transition-colors`}><ZoomIn size={13} /></button>
-               <div className={`w-px h-3 mx-0.5 ${isDark ? 'bg-white/15' : 'bg-black/15'}`}></div>
-               <button onClick={resetView} className={`p-1.5 rounded-[7px] ${isDark ? 'hover:bg-white/10' : 'hover:bg-black/[0.08]'} transition-colors`} title="重置视图"><Maximize size={13} /></button>
-               <div className={`w-px h-3 mx-0.5 ${isDark ? 'bg-white/15' : 'bg-black/15'}`}></div>
-               <button 
-                  onClick={handleOpenPreview} 
-                  disabled={!activeImage || isPreviewLoading} 
-                  className={`p-1.5 rounded-[7px] ${isDark ? 'hover:bg-white/10' : 'hover:bg-black/[0.08]'} transition-colors disabled:opacity-45`} 
-                  title="全屏预览"
-               >
-                  {isPreviewLoading ? <Loader2 size={13} className="animate-spin" /> : <Eye size={13} />}
-               </button>
+            <div className={`${embedded ? 'flex justify-center pb-1.5 shrink-0 lg:pb-0 lg:block lg:absolute lg:top-2.5 lg:left-1/2 lg:-translate-x-1/2' : 'absolute top-4 left-1/2 -translate-x-1/2'} z-30`}>
+              <div className="inline-flex items-center gap-1.5 rounded-[10px] p-1" style={glassFloatingBarStyle(isDark)}>
+                 <button onClick={() => setZoom(z => Math.max(0.1, z - 0.1))} className={`p-1.5 rounded-[7px] ${isDark ? 'hover:bg-white/10' : 'hover:bg-black/[0.08]'} transition-colors`}><ZoomOut size={13} /></button>
+                 <span className="text-xs font-mono w-11 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
+                 <button onClick={() => setZoom(z => Math.min(5, z + 0.1))} className={`p-1.5 rounded-[7px] ${isDark ? 'hover:bg-white/10' : 'hover:bg-black/[0.08]'} transition-colors`}><ZoomIn size={13} /></button>
+                 <div className={`w-px h-3 mx-0.5 ${isDark ? 'bg-white/15' : 'bg-black/15'}`}></div>
+                 <button onClick={resetView} className={`p-1.5 rounded-[7px] ${isDark ? 'hover:bg-white/10' : 'hover:bg-black/[0.08]'} transition-colors`} title="重置视图"><Maximize size={13} /></button>
+                 <div className={`w-px h-3 mx-0.5 ${isDark ? 'bg-white/15' : 'bg-black/15'}`}></div>
+                 <button 
+                    onClick={handleOpenPreview} 
+                    disabled={!activeImage || isPreviewLoading} 
+                    className={`p-1.5 rounded-[7px] ${isDark ? 'hover:bg-white/10' : 'hover:bg-black/[0.08]'} transition-colors disabled:opacity-45`} 
+                    title="全屏预览"
+                 >
+                    {isPreviewLoading ? <Loader2 size={13} className="animate-spin" /> : <Eye size={13} />}
+                 </button>
+              </div>
             </div>
  
             <div 

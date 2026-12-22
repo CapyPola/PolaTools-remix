@@ -68,7 +68,7 @@ export const TOOLS_LIST: ToolItem[] = [
   {
     id: '5',
     title: '宝丽来生日计算器',
-    description: '通过序列号查询 SX-70、680、690 相机的生产日期。',
+    description: '通过序列号查询 SX-70、SX-70 Sonor、SLR680 相机的生产日期。',
     url: '#',
     icon: Calendar,
     tags: ['Polaroid', 'Tool']

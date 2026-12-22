@@ -240,8 +240,9 @@ const JsonFormatter: React.FC<JsonFormatterProps> = ({ onBack, isDark, embedded 
 
   return (
     <div className={`${embedded ? 'relative w-full h-full' : 'fixed inset-0 z-50'} ${theme.textMain} font-sans flex flex-col overflow-hidden bg-transparent`}>
-       {/* HEADER */}
-       <header className={`relative z-20 h-16 flex items-center justify-between px-3 md:px-8 shrink-0 ${embedded ? 'lg:hidden' : ''}`} 
+       {/* HEADER (standalone only) */}
+       {!embedded && (
+       <header className="relative z-20 h-16 flex items-center justify-between px-3 md:px-8 shrink-0" 
         style={glassHeaderStyle(isDark)}>
             <div className="flex items-center gap-2 md:gap-4">
                 <button 
@@ -267,12 +268,13 @@ const JsonFormatter: React.FC<JsonFormatterProps> = ({ onBack, isDark, embedded 
                </button>
             </div>
         </header>
+       )}
 
         {/* MAIN CONTENT */}
-        <main className="flex-1 overflow-hidden flex flex-col lg:flex-row gap-4 p-4 md:p-6 lg:p-0 lg:gap-0">
+        <main className="flex-1 overflow-hidden flex flex-col lg:flex-row gap-0 p-0">
             
             {/* LEFT PANEL: INPUT */}
-            <div className={`flex-1 flex flex-col rounded-2xl lg:rounded-none lg:border-r ${isDark ? 'lg:border-white/[0.08]' : 'lg:border-black/[0.07]'} overflow-hidden transition-all`} style={panelStyle}>
+            <div className={`flex-1 flex flex-col rounded-none border-b lg:border-b-0 lg:border-r ${isDark ? 'border-white/[0.08]' : 'border-black/[0.07]'} overflow-hidden transition-all`} style={panelStyle}>
                 <div className={`h-12 border-b ${theme.border} bg-white/5 flex items-center justify-between px-4 shrink-0`}>
                    <span className="text-xs font-bold opacity-70">
                       原始 JSON
@@ -283,7 +285,7 @@ const JsonFormatter: React.FC<JsonFormatterProps> = ({ onBack, isDark, embedded 
                           type="button"
                           onClick={loadSample}
                           style={glassButtonStyle(isDark)}
-                          className={`hidden lg:flex px-2.5 py-1 text-[11px] font-medium rounded-[8px] ${theme.textMain} hover:opacity-90 transition-all`}
+                          className={`flex px-2.5 py-1 text-[11px] font-medium rounded-[8px] ${theme.textMain} hover:opacity-90 transition-all`}
                         >
                           示例数据
                         </button>
@@ -311,7 +313,7 @@ const JsonFormatter: React.FC<JsonFormatterProps> = ({ onBack, isDark, embedded 
             </div>
 
             {/* RIGHT PANEL: OUTPUT */}
-            <div className="flex-1 flex flex-col rounded-2xl lg:rounded-none overflow-hidden transition-all relative" style={panelStyle}>
+            <div className="flex-1 flex flex-col rounded-none overflow-hidden transition-all relative" style={panelStyle}>
                <div className={`h-12 border-b ${theme.border} bg-white/5 flex items-center justify-between px-2 shrink-0`}>
                    <div className="flex bg-black/10 rounded-lg p-0.5 border border-white/5 mx-2">
                       <button 

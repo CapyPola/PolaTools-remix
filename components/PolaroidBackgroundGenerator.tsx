@@ -1220,7 +1220,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
   }, [scatterBgImg, scatterBgOriginalSrc]);
 
   return (
-    <div className={`${embedded ? 'relative w-full h-full' : 'fixed inset-0 z-50'} ${theme.textMain} font-sans flex flex-col overflow-y-auto lg:overflow-hidden bg-transparent`}>
+    <div className={`${embedded ? 'relative w-full h-full' : 'fixed inset-0 z-50'} ${theme.textMain} font-sans flex flex-col overflow-y-auto no-scrollbar lg:overflow-hidden bg-transparent`}>
       <style>{`
         .no-scrollbar::-webkit-scrollbar { display: none; }
         .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
@@ -1273,8 +1273,9 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
           </div>
       )}
 
-      {/* HEADER */}
-      <header className={`relative z-20 h-16 flex items-center justify-between px-3 md:px-8 shrink-0 sticky top-0 lg:static ${embedded ? 'lg:hidden' : ''}`} 
+      {/* HEADER (standalone only) */}
+      {!embedded && (
+      <header className="relative z-20 h-16 flex items-center justify-between px-3 md:px-8 shrink-0 sticky top-0 lg:static" 
         style={glassHeaderStyle(isDark)}>
             <div className="flex items-center gap-2 md:gap-4">
                 <button onClick={onBack} className={`w-8 h-8 md:w-10 md:h-10 rounded-full ${theme.btnBg} border ${theme.border} flex items-center justify-center transition-all duration-300 hover:scale-105 active:scale-95 group shadow-sm`}>
@@ -1295,16 +1296,17 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                 </button>
             </div>
       </header>
+      )}
 
       {/* MAIN CONTENT */}
-      <div className="relative z-10 flex flex-1 flex-col lg:flex-row min-h-0 w-full p-2 md:p-6 gap-3 md:gap-6 pt-2 lg:p-0 lg:gap-0">
+      <div className="relative z-10 flex flex-1 flex-col lg:flex-row min-h-0 w-full p-0 gap-0">
            
            {/* LEFT SIDEBAR (Controls) */}
            <aside 
-             className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col order-2 lg:order-1 h-[45%] lg:h-full relative overflow-hidden rounded-[24px] lg:rounded-none lg:border-r ${flatDividerClass(isDark)} transition-all`}
+             className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col order-2 lg:order-1 h-[46%] lg:h-full relative overflow-hidden rounded-none border-t lg:border-t-0 lg:border-r ${flatDividerClass(isDark)} transition-all`}
              style={uiPanelStyle}
            >
-              <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-5 no-scrollbar">
+              <div className="flex-1 overflow-y-auto p-4 pb-20 md:p-6 lg:pb-6 space-y-5 no-scrollbar">
                   {/* 模式切换（100% 宽度） */}
                   <div className="w-full">
                     <LiquidSegmented
@@ -1755,7 +1757,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
 
            {/* RIGHT PREVIEW (Visual Top on Mobile, Right on Desktop) */}
            <main 
-             className="flex-1 flex flex-col order-1 lg:order-2 min-h-0 min-w-0 relative rounded-[24px] lg:rounded-none overflow-hidden transition-all items-center"
+             className="flex-1 flex flex-col order-1 lg:order-2 min-h-0 min-w-0 relative rounded-none overflow-hidden transition-all items-center"
              style={glassPreviewStyle(isDark)}
              onMouseMove={handleCanvasMouseMove}
              onMouseUp={handleCanvasMouseUp}
@@ -1765,14 +1767,14 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
              onTouchMove={handleTouchMove}
              onTouchEnd={handleTouchEnd}
            >
-               {/* Desktop Action Button */}
+               {/* Action Button */}
                {embedded && (
-                 <div className="hidden lg:flex absolute top-5 right-5 z-30 pointer-events-none">
+                 <div className="flex absolute top-3 right-3 lg:top-5 lg:right-5 z-30 pointer-events-none">
                    <button
                      type="button"
                      onClick={handleBatchDownload}
                      disabled={isProcessing || (mode === 'wallpaper' && wpImages.length === 0) || (mode === 'scatter' && scatterImages.length === 0)}
-                     className={`pointer-events-auto px-3.5 py-2 rounded-[9px] font-medium text-xs flex items-center gap-1.5 disabled:opacity-45 active:scale-95 ${theme.primaryBtnBg}`}
+                     className={`pointer-events-auto px-3 lg:px-3.5 py-2 rounded-[9px] font-medium text-xs flex items-center gap-1.5 disabled:opacity-45 active:scale-95 ${theme.primaryBtnBg}`}
                    >
                      {isProcessing ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
                      <span>{mode === 'scatter' ? '下载 4K 壁纸' : '批量下载'}</span>
@@ -1781,7 +1783,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                )}
 
                {/* Content Area */}
-               <div className="flex-1 w-full h-full relative flex items-center justify-center p-4 md:p-12">
+               <div className="flex-1 w-full h-full relative flex items-center justify-center p-2.5 sm:p-4 lg:p-12">
                    {hasImages ? (
                        mode === 'wallpaper' ? (
                            <div className="w-full h-full flex items-center justify-center">

@@ -173,8 +173,9 @@ const Base64Converter: React.FC<Base64ConverterProps> = ({ onBack, isDark, embed
 
   return (
     <div className={`${embedded ? 'relative w-full h-full' : 'fixed inset-0 z-50'} ${theme.textMain} font-sans flex flex-col overflow-hidden bg-transparent`}>
-       {/* HEADER */}
-       <header className={`relative z-20 h-16 flex items-center justify-between px-3 md:px-8 shrink-0 ${embedded ? 'lg:hidden' : ''}`} 
+       {/* HEADER (standalone only) */}
+       {!embedded && (
+       <header className="relative z-20 h-16 flex items-center justify-between px-3 md:px-8 shrink-0" 
         style={glassHeaderStyle(isDark)}>
             <div className="flex items-center gap-2 md:gap-4">
                 <button 
@@ -212,11 +213,12 @@ const Base64Converter: React.FC<Base64ConverterProps> = ({ onBack, isDark, embed
                 </button>
             </div>
         </header>
+       )}
 
         {/* MAIN CONTENT — unified seamless frosted surface without top-bar border */}
-        <main className="flex-1 overflow-hidden p-4 md:p-6 lg:p-0 relative flex flex-col gap-3 lg:gap-0" style={panelStyle}>
+        <main className="flex-1 overflow-hidden p-0 relative flex flex-col gap-0" style={panelStyle}>
             {embedded && (
-              <div className={`hidden lg:flex items-center justify-center py-3 px-6 shrink-0 border-b ${theme.border}`}>
+              <div className={`flex items-center justify-center py-2.5 px-4 lg:py-3 lg:px-6 shrink-0 border-b ${theme.border}`}>
                 <LiquidSegmented
                   value={mode}
                   onChange={setMode}
@@ -234,9 +236,9 @@ const Base64Converter: React.FC<Base64ConverterProps> = ({ onBack, isDark, embed
             <div className="flex-1 min-h-0 relative">
             
             {mode === 'text' && (
-                <div className="flex flex-col lg:flex-row gap-4 lg:gap-0 h-full">
+                <div className="flex flex-col lg:flex-row gap-0 h-full">
                     {/* INPUT */}
-                    <div className={`flex-1 flex flex-col rounded-2xl lg:rounded-none lg:border-r ${isDark ? 'lg:border-white/[0.08]' : 'lg:border-black/[0.07]'} overflow-hidden`}>
+                    <div className={`flex-1 flex flex-col rounded-none border-b lg:border-b-0 lg:border-r ${isDark ? 'border-white/[0.08]' : 'border-black/[0.07]'} overflow-hidden`}>
                         <div className={`h-12 border-b ${theme.border} flex items-center justify-between px-4 shrink-0`}>
                             <div className="flex items-center gap-2">
                                 <span className={`text-xs font-bold ${theme.textSecondary}`}>输入</span>
@@ -266,7 +268,7 @@ const Base64Converter: React.FC<Base64ConverterProps> = ({ onBack, isDark, embed
                     </div>
 
                     {/* ACTION BAR (Mobile) / DIVIDER (Desktop) */}
-                    <div className={`flex lg:flex-col items-center justify-center shrink-0 lg:w-12 lg:border-r ${isDark ? 'lg:border-white/[0.08]' : 'lg:border-black/[0.07]'}`}>
+                    <div className={`flex lg:flex-col items-center justify-center shrink-0 py-1.5 lg:py-0 border-b lg:border-b-0 lg:w-12 lg:border-r ${isDark ? 'border-white/[0.08]' : 'border-black/[0.07]'}`}>
                          <button 
                             onClick={handleSwap}
                             className={`p-2.5 rounded-[10px] ${theme.btnBg} ${theme.textHighlight} hover:opacity-85 transition-opacity`}
@@ -277,7 +279,7 @@ const Base64Converter: React.FC<Base64ConverterProps> = ({ onBack, isDark, embed
                     </div>
 
                     {/* OUTPUT */}
-                    <div className="flex-1 flex flex-col rounded-2xl lg:rounded-none overflow-hidden">
+                    <div className="flex-1 flex flex-col rounded-none overflow-hidden pb-16 lg:pb-0">
                         <div className={`h-12 border-b ${theme.border} flex items-center justify-between px-4 shrink-0`}>
                             <span className={`text-xs font-bold ${theme.textSecondary}`}>输出</span>
                             <button 
@@ -383,9 +385,9 @@ const Base64Converter: React.FC<Base64ConverterProps> = ({ onBack, isDark, embed
             )}
 
             {mode === 'image' && (
-                <div className="flex flex-col lg:flex-row gap-4 lg:gap-0 h-full">
+                <div className="flex flex-col lg:flex-row gap-0 h-full">
                     {/* INPUT */}
-                    <div className={`flex-1 flex flex-col rounded-2xl lg:rounded-none lg:border-r ${theme.border} overflow-hidden`}>
+                    <div className={`flex-1 flex flex-col rounded-none border-b lg:border-b-0 lg:border-r ${theme.border} overflow-hidden`}>
                         <div className={`h-12 border-b ${theme.border} flex items-center justify-between px-4 shrink-0`}>
                             <span className={`text-xs font-bold ${theme.textSecondary}`}>Base64 输入</span>
                             <button onClick={() => setImageInput('')} className={`p-1.5 rounded-[7px] hover:bg-red-500/10 hover:text-red-400 ${theme.textSecondary} transition-colors`}>
@@ -401,7 +403,7 @@ const Base64Converter: React.FC<Base64ConverterProps> = ({ onBack, isDark, embed
                     </div>
 
                     {/* PREVIEW */}
-                    <div className="flex-1 flex flex-col rounded-2xl lg:rounded-none overflow-hidden">
+                    <div className="flex-1 flex flex-col rounded-none overflow-hidden pb-16 lg:pb-0">
                         <div className={`h-12 border-b ${theme.border} flex items-center justify-between px-4 shrink-0`}>
                             <span className={`text-xs font-bold ${theme.textSecondary}`}>图片预览</span>
                             <button 

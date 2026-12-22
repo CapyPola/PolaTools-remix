@@ -734,7 +734,7 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
   };
 
   return (
-    <div className={`${embedded ? 'relative w-full h-full' : 'fixed inset-0 z-50'} ${theme.textMain} font-sans flex flex-col overflow-y-auto lg:overflow-hidden bg-transparent`}>
+    <div className={`${embedded ? 'relative w-full h-full' : 'fixed inset-0 z-50'} ${theme.textMain} font-sans flex flex-col overflow-y-auto no-scrollbar lg:overflow-hidden bg-transparent`}>
        
        {/* FULL SCREEN PREVIEW MODAL */}
        {previewImageSrc && (
@@ -767,8 +767,9 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
           />
        )}
 
-       {/* HEADER */}
-       <header className={`relative z-20 h-16 flex items-center justify-between px-3 md:px-8 shrink-0 sticky top-0 lg:static ${embedded ? 'lg:hidden' : ''}`} 
+       {/* HEADER (standalone only) */}
+       {!embedded && (
+       <header className="relative z-20 h-16 flex items-center justify-between px-3 md:px-8 shrink-0 sticky top-0 lg:static" 
         style={glassHeaderStyle(isDark)}>
             <div className="flex items-center gap-2 md:gap-4">
                 <button onClick={onBack} className={`w-8 h-8 md:w-10 md:h-10 rounded-full ${theme.btnBg} border ${theme.border} flex items-center justify-center transition-all duration-300 hover:scale-105 active:scale-95 group shadow-sm`}>
@@ -792,13 +793,14 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
                <span className="sm:hidden">打包</span>
             </button>
        </header>
+       )}
 
        {/* MAIN CONTENT */}
        <main className="flex-1 flex flex-col lg:flex-row lg:overflow-hidden min-h-0">
            
            {/* LEFT SIDEBAR */}
            <div 
-             className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col border-b lg:border-b-0 lg:border-r ${flatDividerClass(isDark)} lg:overflow-y-auto no-scrollbar relative z-10`}
+             className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col border-b lg:border-b-0 lg:border-r ${flatDividerClass(isDark)} lg:overflow-y-auto no-scrollbar relative z-10 rounded-none`}
              style={glassPanelStyle(isDark)}
            >
               <div className="p-4 md:p-6 space-y-5">
@@ -1063,13 +1065,13 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
               </div>
            </div>
 
-           {/* RIGHT AREA: PREVIEW GRID (top bar background removed; count & batch download stay cleanly aligned) */}
+           {/* RIGHT AREA: PREVIEW GRID */}
            <div
-             className={`w-full lg:flex-1 min-w-0 flex flex-col lg:overflow-y-auto p-4 md:p-8 lg:p-0 min-h-[400px] ${bgStyle === 'blur' ? 'no-scrollbar' : 'custom-scrollbar'}`}
+             className={`w-full lg:flex-1 min-w-0 flex flex-col lg:overflow-y-auto p-3 pb-20 sm:p-4 sm:pb-20 lg:p-0 min-h-[400px] rounded-none ${bgStyle === 'blur' ? 'no-scrollbar' : 'mobile-no-scrollbar custom-scrollbar'}`}
              style={glassPreviewStyle(isDark)}
            >
                {embedded && (
-                 <div className="hidden lg:flex items-center justify-between px-8 pt-6 pb-2 shrink-0">
+                 <div className="flex items-center justify-between px-1 pb-3 lg:px-8 lg:pt-6 lg:pb-2 shrink-0">
                    <span className={`text-xs font-semibold tracking-wide ${theme.textMain} opacity-70`}>
                      相框预览{images.length > 0 ? ` (${images.length})` : ''}
                    </span>

@@ -108,7 +108,8 @@ const CssGradientGenerator: React.FC<{ onBack: () => void; isDark: boolean; embe
           .animate-gradient { background-size: 400% 400% !important; animation: gradient-preview ${animationSpeed}s ease infinite; }
         `}</style>
 
-        <header className={`relative z-20 h-16 flex items-center justify-between px-4 md:px-6 shrink-0 ${embedded ? 'lg:hidden' : ''}`} style={headerStyle}>
+        {!embedded && (
+        <header className="relative z-20 h-16 flex items-center justify-between px-4 md:px-6 shrink-0" style={headerStyle}>
             <div className="flex items-center gap-3">
                 <button
                   onClick={onBack}
@@ -129,14 +130,15 @@ const CssGradientGenerator: React.FC<{ onBack: () => void; isDark: boolean; embe
               <span className="hidden sm:inline">随机配色</span>
             </button>
         </header>
+        )}
 
-        <main className="flex-1 overflow-y-auto lg:overflow-hidden flex flex-col lg:flex-row">
+        <main className="flex-1 overflow-y-auto no-scrollbar lg:overflow-hidden flex flex-col lg:flex-row">
             {/* LEFT: Settings Panel */}
             <aside
               className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col order-2 lg:order-1 lg:border-r ${divider} border-t lg:border-t-0 overflow-hidden`}
               style={panelStyle}
             >
-               <div className="flex-1 overflow-y-auto custom-scrollbar p-4 md:p-5 space-y-4">
+               <div className="flex-1 overflow-y-auto mobile-no-scrollbar custom-scrollbar p-4 pb-20 md:p-5 lg:pb-5 space-y-4">
                   <CollapsibleSection title="基础设置" isDark={isDark} noDivider contentClassName="pt-3 space-y-4">
                       <LiquidSegmented
                         value={type}
@@ -283,7 +285,7 @@ const CssGradientGenerator: React.FC<{ onBack: () => void; isDark: boolean; embe
                       onClick={copyToClipboard}
                       className={`group relative ${surface} rounded-[10px] p-3 font-mono text-[11px] leading-relaxed ${theme.codeText} break-all cursor-pointer transition-colors ${isDark ? 'hover:bg-white/[0.09]' : 'hover:bg-black/[0.065]'}`}
                     >
-                       <div className="max-h-28 overflow-y-auto custom-scrollbar pr-6 whitespace-pre-wrap">
+                       <div className="max-h-28 overflow-y-auto mobile-no-scrollbar custom-scrollbar pr-6 whitespace-pre-wrap">
                           {getFullCode()}
                        </div>
                        <button
@@ -310,7 +312,7 @@ const CssGradientGenerator: React.FC<{ onBack: () => void; isDark: boolean; embe
                   <button
                     type="button"
                     onClick={handleRandomize}
-                    className="hidden lg:flex absolute top-4 right-4 z-20 items-center gap-1.5 px-3 py-1.5 rounded-[8px] text-xs font-medium text-white bg-black/30 hover:bg-black/45 backdrop-blur-md transition-colors"
+                    className="flex absolute top-3 right-3 lg:top-4 lg:right-4 z-20 items-center gap-1.5 px-3 py-1.5 rounded-[8px] text-xs font-medium text-white bg-black/30 hover:bg-black/45 backdrop-blur-md transition-colors"
                   >
                     <RefreshCw size={13} strokeWidth={1.75} />
                     <span>随机配色</span>

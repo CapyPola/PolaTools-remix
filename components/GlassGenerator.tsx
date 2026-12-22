@@ -463,7 +463,8 @@ const GlassGenerator: React.FC<GlassGeneratorProps> = ({ onBack, isDark, embedde
 
   return (
     <div className={`${embedded ? 'relative w-full h-full' : 'fixed inset-0 z-50'} font-sans antialiased overflow-hidden flex flex-col bg-transparent`}>
-      <header className={`relative z-20 h-16 flex items-center justify-between px-6 shrink-0 ${embedded ? 'lg:hidden' : ''}`} style={glassHeaderStyle(isDark)}>
+      {!embedded && (
+      <header className="relative z-20 h-16 flex items-center justify-between px-6 shrink-0" style={glassHeaderStyle(isDark)}>
          <div className="flex items-center gap-3">
             <button
               onClick={onBack}
@@ -477,6 +478,7 @@ const GlassGenerator: React.FC<GlassGeneratorProps> = ({ onBack, isDark, embedde
             </h1>
          </div>
       </header>
+      )}
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col md:flex-row overflow-hidden relative z-10">
@@ -515,7 +517,7 @@ const GlassGenerator: React.FC<GlassGeneratorProps> = ({ onBack, isDark, embedde
             className={`w-full md:w-[340px] ${UNIFIED_SETTINGS_WIDTH} box-border h-[45%] md:h-full flex flex-col border-t md:border-t-0 md:border-r ${flatDividerClass(isDark)} overflow-hidden order-2 md:order-1 ${theme.text}`}
             style={glassPanelStyle(isDark)}
          >
-            <div className="flex-1 overflow-y-auto p-5 no-scrollbar">
+            <div className="flex-1 overflow-y-auto p-4 pb-20 md:p-5 md:pb-5 no-scrollbar">
                <Controls
                   settings={settings}
                   updateSetting={updateSetting}

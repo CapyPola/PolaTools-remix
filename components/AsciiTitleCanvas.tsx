@@ -79,9 +79,9 @@ const AsciiTitleCanvas: React.FC<AsciiTitleCanvasProps> = ({
     const rebuildMask = () => {
       if (disposed) return;
       const rect = container.getBoundingClientRect();
-      cssW = Math.max(320, Math.round(rect.width));
-      titleFontSize = Math.round(Math.min(136, Math.max(66, cssW * 0.165)));
-      cssH = Math.round(Math.max(132, titleFontSize * 1.48));
+      cssW = Math.max(240, Math.round(rect.width));
+      titleFontSize = Math.round(Math.min(136, Math.max(52, cssW * 0.175)));
+      cssH = Math.round(Math.max(112, titleFontSize * 1.48));
       dpr = Math.min(window.devicePixelRatio || 1, 2);
 
       canvas.width = Math.round(cssW * dpr);

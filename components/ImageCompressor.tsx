@@ -532,8 +532,9 @@ const ImageCompressor: React.FC<ImageCompressorProps> = ({ onBack, isDark, embed
             />
         )}
 
-        {/* HEADER */}
-        <header className={`relative z-20 h-16 flex items-center justify-between px-3 md:px-8 shrink-0 ${embedded ? 'lg:hidden' : ''}`} style={headerStyle}>
+        {/* HEADER (standalone only) */}
+        {!embedded && (
+        <header className="relative z-20 h-16 flex items-center justify-between px-3 md:px-8 shrink-0" style={headerStyle}>
             <div className="flex items-center gap-2 md:gap-4">
                 <button 
                   onClick={onBack} 
@@ -564,6 +565,7 @@ const ImageCompressor: React.FC<ImageCompressorProps> = ({ onBack, isDark, embed
               />
             </div>
         </header>
+        )}
 
         {/* SPLIT WORKSPACE: LEFT SETTINGS + RIGHT PREVIEW */}
         <div className="flex-1 flex flex-col lg:flex-row min-h-0 lg:overflow-hidden">
@@ -571,10 +573,10 @@ const ImageCompressor: React.FC<ImageCompressorProps> = ({ onBack, isDark, embed
 
           {/* LEFT: SETTINGS PANEL */}
           <aside
-            className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col order-2 lg:order-1 border-t lg:border-t-0 lg:border-r ${theme.border} lg:h-full lg:overflow-y-auto no-scrollbar`}
+            className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col order-2 lg:order-1 border-t lg:border-t-0 lg:border-r ${theme.border} max-h-[48%] lg:max-h-none lg:h-full overflow-y-auto no-scrollbar rounded-none`}
             style={panelStyle}
           >
-            <div className="p-4 md:p-5 space-y-4">
+            <div className="p-4 pb-20 md:p-5 lg:pb-5 space-y-4">
               <CollapsibleSection title={`图片队列 · ${images.length}`} isDark={isDark} noDivider>
                 <div className="flex gap-2">
                   <button
@@ -673,12 +675,14 @@ const ImageCompressor: React.FC<ImageCompressorProps> = ({ onBack, isDark, embed
 
           {/* RIGHT: PREVIEW & FILE LIST */}
           <main
-            className="flex-1 min-w-0 order-1 lg:order-2 overflow-y-auto p-4 md:p-8 custom-scrollbar"
+            className={`flex-1 min-h-0 min-w-0 flex flex-col order-1 lg:order-2 p-3 sm:p-4 lg:p-8 rounded-none ${
+              images.length === 0 ? 'overflow-hidden' : 'overflow-y-auto mobile-no-scrollbar custom-scrollbar'
+            }`}
             style={previewStyle}
           >
             {images.length === 0 ? (
                 <div 
-                  className={`h-full min-h-[340px] lg:min-h-0 w-full rounded-[16px] flex flex-col items-center justify-center transition-colors cursor-pointer ${
+                  className={`flex-1 min-h-0 w-full rounded-[16px] p-4 sm:p-6 flex flex-col items-center justify-center transition-colors cursor-pointer ${
                     isDragging
                       ? (isDark ? 'bg-white/[0.08] border border-white/30' : 'bg-black/[0.06] border border-black/25')
                       : (isDark ? 'hover:bg-white/[0.03]' : 'hover:bg-black/[0.02]')
@@ -689,11 +693,17 @@ const ImageCompressor: React.FC<ImageCompressorProps> = ({ onBack, isDark, embed
                   onDrop={(e) => { e.preventDefault(); setIsDragging(false); handleFiles(e.dataTransfer.files); }}
                   onClick={() => fileInputRef.current?.click()}
                 >
-                    <div className={`p-5 ${theme.bgCard} rounded-full mb-5`}>
-                       <Upload className={`w-9 h-9 ${theme.textMain}`} strokeWidth={1.5} />
+                    <div className={`p-3.5 lg:p-5 ${theme.bgCard} rounded-full mb-3 lg:mb-5`}>
+                       <Upload className={`w-7 h-7 lg:w-9 lg:h-9 ${theme.textMain}`} strokeWidth={1.5} />
                     </div>
-                    <p className={`text-lg font-semibold ${theme.textHighlight} mb-1.5 text-center`}>点击或拖拽上传图片</p>
-                    <p className={`text-xs ${theme.textSecondary} text-center`}>支持批量上传 JPG、PNG、WebP 格式</p>
+                    <p className={`text-base lg:text-lg font-semibold ${theme.textHighlight} mb-1.5 text-center`}>
+                      <span className="lg:hidden">点击上传图片</span>
+                      <span className="hidden lg:inline">点击或拖拽上传图片</span>
+                    </p>
+                    <p className={`text-xs ${theme.textSecondary} text-center`}>
+                      <span className="lg:hidden">支持批量选择 JPG、PNG、WebP 格式</span>
+                      <span className="hidden lg:inline">支持批量上传 JPG、PNG、WebP 格式</span>
+                    </p>
                 </div>
             ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">

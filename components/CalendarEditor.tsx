@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, Reorder, useMotionValue, animate } from 'framer-motion';
 
 const MotionReorderGroup = Reorder.Group as unknown as React.ComponentType<any>;
@@ -1820,12 +1821,47 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   const [vaultSettlingId, setVaultSettlingId] = useState<string | null>(null);
   const [isCropModalOpen, setIsCropModalOpen] = useState<boolean>(false);
   const [cropModalBatchMode, setCropModalBatchMode] = useState<boolean>(false);
+  const [isMobileQueueOpen, setIsMobileQueueOpen] = useState<boolean>(false);
+  const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
+    typeof window === 'undefined' ? true : window.matchMedia('(min-width: 1024px)').matches
+  );
+  const [mobileQueueCutPx, setMobileQueueCutPx] = useState<number>(0);
+  const mobileQueueDrawerRef = useRef<HTMLDivElement>(null);
+  const [mobileDragId, setMobileDragId] = useState<string | null>(null);
+  const [mobileDragBox, setMobileDragBox] = useState<{ w: number; h: number } | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const canvasWrapRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const thumbDragHappenedRef = useRef(false);
+  const mobileThumbDragHappenedRef = useRef(false);
+  const mobileQueueScrollRef = useRef<HTMLDivElement>(null);
+  const mobileThumbElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const mobileGhostX = useMotionValue(0);
+  const mobileGhostY = useMotionValue(0);
+  const mobileDragSessionRef = useRef<{
+    id: string;
+    pointerId: number;
+    pointerType: string;
+    startClientX: number;
+    startClientY: number;
+    curClientX: number;
+    curClientY: number;
+    grabOffsetX: number;
+    grabOffsetY: number;
+    baseTop: number;
+    width: number;
+    height: number;
+    active: boolean;
+    moved: boolean;
+    didReorder: boolean;
+    longPressTimer: ReturnType<typeof setTimeout> | null;
+    rafId: number | null;
+    cleanupListeners: (() => void) | null;
+  } | null>(null);
+  const imagesRef = useRef<CalendarImageItem[]>([]);
+  imagesRef.current = images;
   const vaultDragHappenedRef = useRef(false);
   const vaultGridRef = useRef<HTMLDivElement>(null);
   const vaultScrollRef = useRef<HTMLDivElement>(null);
@@ -2696,6 +2732,293 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       }
       return next;
     });
+  };
+
+  const stopMobileDragSession = useCallback(() => {
+    const session = mobileDragSessionRef.current;
+    if (!session) return;
+    if (session.longPressTimer) {
+      clearTimeout(session.longPressTimer);
+      session.longPressTimer = null;
+    }
+    if (session.rafId !== null) {
+      cancelAnimationFrame(session.rafId);
+      session.rafId = null;
+    }
+    session.cleanupListeners?.();
+    session.cleanupListeners = null;
+    mobileDragSessionRef.current = null;
+    setMobileDragId(null);
+    setMobileDragBox(null);
+  }, []);
+
+  useEffect(() => {
+    if (!isMobileQueueOpen) {
+      stopMobileDragSession();
+      return;
+    }
+    if (!activeImageId) return;
+    const raf = requestAnimationFrame(() => {
+      mobileThumbElsRef.current.get(activeImageId)?.scrollIntoView({
+        behavior: 'smooth',
+        inline: 'nearest',
+        block: 'nearest',
+      });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [isMobileQueueOpen, activeImageId, stopMobileDragSession]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktopViewport(e.matches);
+    setIsDesktopViewport(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (isDesktopViewport || !isMobileQueueOpen || images.length === 0) {
+      setMobileQueueCutPx(prev => (prev === 0 ? prev : 0));
+      return;
+    }
+    const el = mobileQueueDrawerRef.current;
+    if (!el) return;
+    const updateHeight = () => {
+      const h = Math.round(el.getBoundingClientRect().height);
+      if (h > 0) setMobileQueueCutPx(prev => (prev === h ? prev : h));
+    };
+    updateHeight();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(updateHeight);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      setMobileQueueCutPx(prev => (prev === 0 ? prev : 0));
+    };
+  }, [isDesktopViewport, isMobileQueueOpen, images.length]);
+
+  const setMobileQueueDrawerNode = useCallback((node: HTMLDivElement | null) => {
+    mobileQueueDrawerRef.current = node;
+    if (node) {
+      const h = Math.round(node.getBoundingClientRect().height);
+      if (h > 0) setMobileQueueCutPx(prev => (prev === h ? prev : h));
+    } else {
+      setMobileQueueCutPx(prev => (prev === 0 ? prev : 0));
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopMobileDragSession();
+    };
+  }, [stopMobileDragSession]);
+
+  const checkMobileDragReorder = useCallback((clientX: number) => {
+    const session = mobileDragSessionRef.current;
+    if (!session || !session.active) return;
+    const ordered = imagesRef.current;
+    const fromIdx = ordered.findIndex(item => item.id === session.id);
+    if (fromIdx < 0) return;
+    let targetIdx = fromIdx;
+    for (let i = 0; i < ordered.length; i++) {
+      if (i === fromIdx) continue;
+      const el = mobileThumbElsRef.current.get(ordered[i].id);
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      const midX = rect.left + rect.width / 2;
+      if (i < fromIdx && clientX < midX) {
+        targetIdx = Math.min(targetIdx, i);
+      } else if (i > fromIdx && clientX > midX) {
+        targetIdx = Math.max(targetIdx, i);
+      }
+    }
+    if (targetIdx !== fromIdx) {
+      const nextIds = ordered.map(item => item.id);
+      const [moved] = nextIds.splice(fromIdx, 1);
+      nextIds.splice(targetIdx, 0, moved);
+      reorderImagesByIds(nextIds);
+      session.didReorder = true;
+    }
+  }, [reorderImagesByIds]);
+
+  const handleMobileThumbPointerDown = (
+    e: React.PointerEvent<HTMLDivElement>,
+    itemId: string
+  ) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const el = mobileThumbElsRef.current.get(itemId);
+    if (!el) return;
+
+    stopMobileDragSession();
+
+    const rect = el.getBoundingClientRect();
+    const session = {
+      id: itemId,
+      pointerId: e.pointerId,
+      pointerType: e.pointerType,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      curClientX: e.clientX,
+      curClientY: e.clientY,
+      grabOffsetX: e.clientX - rect.left,
+      grabOffsetY: e.clientY - rect.top,
+      baseTop: rect.top,
+      width: rect.width,
+      height: rect.height,
+      active: false,
+      moved: false,
+      didReorder: false,
+      longPressTimer: null as ReturnType<typeof setTimeout> | null,
+      rafId: null as number | null,
+      cleanupListeners: null as (() => void) | null,
+    };
+    mobileDragSessionRef.current = session;
+
+    const runAutoScrollLoop = () => {
+      const s = mobileDragSessionRef.current;
+      if (!s || !s.active) return;
+      const scrollEl = mobileQueueScrollRef.current;
+      if (scrollEl) {
+        const sr = scrollEl.getBoundingClientRect();
+        const edge = 48;
+        let delta = 0;
+        if (s.curClientX < sr.left + edge && scrollEl.scrollLeft > 0) {
+          delta = -Math.max(2, Math.min(11, (sr.left + edge - s.curClientX) * 0.24));
+        } else if (
+          s.curClientX > sr.right - edge &&
+          scrollEl.scrollLeft < scrollEl.scrollWidth - scrollEl.clientWidth
+        ) {
+          delta = Math.max(2, Math.min(11, (s.curClientX - (sr.right - edge)) * 0.24));
+        }
+        if (delta !== 0) {
+          scrollEl.scrollLeft += delta;
+          checkMobileDragReorder(s.curClientX);
+        }
+      }
+      s.rafId = requestAnimationFrame(runAutoScrollLoop);
+    };
+
+    const activateDrag = () => {
+      const s = mobileDragSessionRef.current;
+      if (!s || s.active) return;
+      s.active = true;
+      s.moved = true;
+      mobileThumbDragHappenedRef.current = true;
+      if (s.longPressTimer) {
+        clearTimeout(s.longPressTimer);
+        s.longPressTimer = null;
+      }
+      mobileGhostX.set(s.curClientX - s.grabOffsetX);
+      mobileGhostY.set(s.baseTop - 4);
+      setMobileDragId(s.id);
+      setMobileDragBox({ w: s.width, h: s.height });
+      window.getSelection()?.removeAllRanges();
+      if (s.pointerType === 'touch' && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(12);
+      }
+      s.rafId = requestAnimationFrame(runAutoScrollLoop);
+    };
+
+    const updateMove = (clientX: number, clientY: number) => {
+      const s = mobileDragSessionRef.current;
+      if (!s) return;
+      s.curClientX = clientX;
+      s.curClientY = clientY;
+      const dist = Math.hypot(clientX - s.startClientX, clientY - s.startClientY);
+
+      if (!s.active) {
+        if (s.pointerType === 'mouse') {
+          if (dist >= 5) {
+            s.moved = true;
+            activateDrag();
+          }
+        } else if (dist > 8) {
+          // User intends to scroll horizontally instead of long-press dragging
+          s.moved = true;
+          if (s.longPressTimer) {
+            clearTimeout(s.longPressTimer);
+            s.longPressTimer = null;
+          }
+        }
+        return;
+      }
+
+      mobileGhostX.set(clientX - s.grabOffsetX);
+      mobileGhostY.set(s.baseTop - 4);
+      checkMobileDragReorder(clientX);
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      const s = mobileDragSessionRef.current;
+      if (!s || ev.pointerId !== s.pointerId) return;
+      updateMove(ev.clientX, ev.clientY);
+    };
+
+    const onTouchMove = (ev: TouchEvent) => {
+      const s = mobileDragSessionRef.current;
+      if (!s || !s.active || ev.touches.length === 0) return;
+      if (ev.cancelable) ev.preventDefault();
+      updateMove(ev.touches[0].clientX, ev.touches[0].clientY);
+    };
+
+    const finishSession = (shouldCancel: boolean) => {
+      const s = mobileDragSessionRef.current;
+      const wasActive = Boolean(s?.active);
+      const wasMoved = Boolean(s?.moved);
+      stopMobileDragSession();
+      if (wasActive || wasMoved || shouldCancel) {
+        if (wasActive || wasMoved) {
+          mobileThumbDragHappenedRef.current = true;
+          setTimeout(() => {
+            mobileThumbDragHappenedRef.current = false;
+          }, 90);
+        }
+      }
+    };
+
+    const onPointerUp = (ev: PointerEvent) => {
+      const s = mobileDragSessionRef.current;
+      if (!s || ev.pointerId !== s.pointerId) return;
+      finishSession(false);
+    };
+
+    const onPointerCancel = (ev: PointerEvent) => {
+      const s = mobileDragSessionRef.current;
+      if (!s || ev.pointerId !== s.pointerId) return;
+      finishSession(true);
+    };
+
+    const onTouchEnd = () => {
+      const s = mobileDragSessionRef.current;
+      if (!s || s.pointerType !== 'touch') return;
+      finishSession(false);
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
+    document.addEventListener('touchmove', onTouchMove, { passive: false });
+    document.addEventListener('touchend', onTouchEnd);
+    document.addEventListener('touchcancel', onTouchEnd);
+
+    session.cleanupListeners = () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
+      document.removeEventListener('touchmove', onTouchMove);
+      document.removeEventListener('touchend', onTouchEnd);
+      document.removeEventListener('touchcancel', onTouchEnd);
+    };
+
+    if (e.pointerType === 'touch') {
+      session.longPressTimer = setTimeout(() => {
+        const s = mobileDragSessionRef.current;
+        if (s && !s.moved && !s.active) {
+          activateDrag();
+        }
+      }, 200);
+    }
   };
 
   const handleAutoColorFromPhoto = () => {
@@ -5114,129 +5437,64 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
     };
   };
 
-  const handleEditVaultCard = async (item: VaultItem) => {
+  const getVaultItemOriginalName = (item: VaultItem): string => {
     const ed = item.editable;
-    const targetSide: CardSide = ed?.side ?? getVaultItemSide(item);
-    const targetKind: VaultKind = item.kind;
-    const targetYear = ed?.year ?? item.year;
-    const targetMonth = ed ? ed.month : (item.isCover ? 1 : Math.max(1, item.month));
-    const targetDay = ed?.day ?? (item.day ?? 1);
-    const targetIsCover = ed ? ed.isCover : Boolean(item.isCover);
+    return ed?.photo?.name || ed?.collagePhotos?.[0]?.name || item.dateKey || '';
+  };
 
-    const setTargetStyle = targetSide === 'front' ? setFrontStyle : setBackStyle;
-    const setTargetSlotStyles = targetSide === 'front' ? setFrontSlotStyles : setBackSlotStyles;
-    const setTargetImages = targetSide === 'front' ? setFrontImages : setBackImages;
-    const setTargetActiveId = targetSide === 'front' ? setFrontActiveImageId : setBackActiveImageId;
-    const setTargetDefaultTransform = targetSide === 'front' ? setFrontDefaultTransform : setBackDefaultTransform;
-    const setTargetDefaultIsCover = targetSide === 'front' ? setFrontDefaultIsCover : setBackDefaultIsCover;
+  const compareVaultItemsForEdit = (a: VaultItem, b: VaultItem): number => {
+    if (a.year !== b.year) return a.year - b.year;
+    const aIsCover = Boolean(a.isCover || a.editable?.isCover || a.month === 0);
+    const bIsCover = Boolean(b.isCover || b.editable?.isCover || b.month === 0);
+    const aMonth = aIsCover ? 0 : Math.max(1, a.editable?.month ?? a.month);
+    const bMonth = bIsCover ? 0 : Math.max(1, b.editable?.month ?? b.month);
+    if (aMonth !== bMonth) return aMonth - bMonth;
+    const aDay = a.editable?.day ?? a.day ?? 0;
+    const bDay = b.editable?.day ?? b.day ?? 0;
+    if (aDay !== bDay) return aDay - bDay;
+    const nameCmp = getVaultItemOriginalName(a).localeCompare(getVaultItemOriginalName(b), 'zh-CN', {
+      numeric: true,
+      sensitivity: 'base',
+    });
+    if (nameCmp !== 0) return nameCmp;
+    const sa = getVaultItemSide(a) === 'back' ? 1 : 0;
+    const sb = getVaultItemSide(b) === 'back' ? 1 : 0;
+    if (sa !== sb) return sa - sb;
+    return a.createdAt - b.createdAt;
+  };
 
-    setCalendarMode(targetKind);
-    setVaultTab(targetKind);
-    setActiveSide(targetSide);
+  const compareCalendarImagesForQueue = (a: CalendarImageItem, b: CalendarImageItem): number => {
+    if (a.year !== b.year) return a.year - b.year;
+    const ma = a.isCover ? 0 : a.month;
+    const mb = b.isCover ? 0 : b.month;
+    if (ma !== mb) return ma - mb;
+    if (a.day !== b.day) return a.day - b.day;
+    return (a.name || '').localeCompare(b.name || '', 'zh-CN', {
+      numeric: true,
+      sensitivity: 'base',
+    });
+  };
 
-    if (targetKind === 'monthly' && ed) {
-      if (ed.sizePresetId) setSizePresetId(ed.sizePresetId);
-      if (ed.monthlySize) setMonthlySize({ ...ed.monthlySize });
-      if (typeof ed.customRatioW === 'number') setCustomRatioW(ed.customRatioW);
-      if (typeof ed.customRatioH === 'number') setCustomRatioH(ed.customRatioH);
-      if (typeof ed.isCustomSize === 'boolean') setIsCustomSize(ed.isCustomSize);
-    }
-
-    if (ed) {
-      const fullStyle = cloneCalendarStyle(ed.style as CalendarStyleState);
-      const { perCardPatch, sidePatch } = splitPerCardAndSideStyle(fullStyle);
-      setTargetStyle(prev => ({ ...prev, ...sidePatch }));
-      setTargetDefaultTransform({ ...ed.defaultTransform });
-      setDefaultYear(targetYear);
-      setDefaultMonth(targetMonth);
-      setDefaultDay(targetDay);
-      setTargetDefaultIsCover(targetKind === 'monthly' && targetIsCover);
-
-      if (ed.collagePhotos && ed.collagePhotos.length > 0) {
-        const restoredList = (
-          await Promise.all(
-            ed.collagePhotos.map((vp, idx) =>
-              restorePhotoFromVault(
-                vp,
-                targetYear,
-                targetMonth,
-                targetDay,
-                targetIsCover,
-                idx === 0 ? perCardPatch : undefined
-              )
-            )
-          )
-        ).filter((it): it is CalendarImageItem => it !== null);
-        if (restoredList.length > 0) {
-          setTargetImages(restoredList);
-          setTargetActiveId(restoredList[0].id);
-        }
-      } else if (ed.photo) {
-        const restored = await restorePhotoFromVault(
-          ed.photo,
-          targetYear,
-          targetMonth,
-          targetDay,
-          targetIsCover,
-          perCardPatch
-        );
-        if (restored) {
-          const isSameSlot = (it: CalendarImageItem) =>
-            targetKind === 'monthly' && targetIsCover
-              ? Boolean(it.isCover)
-              : !it.isCover &&
-                it.year === targetYear &&
-                it.month === targetMonth &&
-                (targetKind === 'daily' ? it.day === targetDay : true);
-
-          setTargetImages(prev => {
-            const byIdIdx = prev.findIndex(it => it.id === restored.id);
-            if (byIdIdx >= 0) {
-              const next = [...prev];
-              next[byIdIdx] = restored;
-              return next;
-            }
-            const slotIdx = prev.findIndex(isSameSlot);
-            if (slotIdx >= 0) {
-              const next = [...prev];
-              next[slotIdx] = restored;
-              return next;
-            }
-            if (targetKind === 'monthly' && targetIsCover) {
-              return [restored, ...prev.slice(0, 12)];
-            }
-            if (targetKind === 'monthly' && prev.length >= 13) {
-              return [...prev.slice(0, 12), restored];
-            }
-            return [...prev, restored];
-          });
-          setTargetActiveId(restored.id);
-        }
-      } else {
-        const slotKey = `${targetKind}:${targetIsCover ? 'cover' : formatDateKey(targetKind, targetYear, targetMonth, targetDay)}`;
-        setTargetSlotStyles(prev => ({ ...prev, [slotKey]: perCardPatch }));
-        setTargetActiveId(null);
-      }
-      setIsVaultOpen(false);
-      showToast(`已载入 ${item.dateKey}，可继续编辑`);
-      return;
-    }
-
-    // Fallback for legacy Vault items saved before editable metadata existed
+  const restoreLegacyVaultItem = async (
+    item: VaultItem,
+    targetYear: number,
+    targetMonth: number,
+    targetDay: number,
+    targetIsCover: boolean
+  ): Promise<CalendarImageItem | null> => {
     const origSrc = URL.createObjectURL(item.blob);
     allocatedBlobUrlsRef.current.add(origSrc);
     const fullImg = await loadHtmlImage(origSrc);
     if (!fullImg) {
       safeRevokeUrl(origSrc);
       allocatedBlobUrlsRef.current.delete(origSrc);
-      showToast('无法加载该仓库图片');
-      return;
+      return null;
     }
     const { thumbSrc, previewSrc, previewImg } = await buildThumbAndPreview(fullImg, origSrc);
     if (previewSrc.startsWith('blob:')) allocatedBlobUrlsRef.current.add(previewSrc);
 
-    const legacyItem: CalendarImageItem = {
-      id: `vault-legacy-${item.id}-${Date.now()}`,
+    return {
+      id: `vault-legacy-${item.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: `${item.dateKey}.${item.ext}`,
       src: origSrc,
       origSrc,
@@ -5257,15 +5515,207 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       customStyle: { showCalendar: false },
       transform: { x: 0, y: 0, scale: 1, rotation: 0 },
     };
-    setTargetImages(prev => [...prev, legacyItem]);
-    setTargetActiveId(legacyItem.id);
-    setDefaultYear(targetYear);
-    setDefaultMonth(targetMonth);
-    setDefaultDay(targetDay);
-    setTargetDefaultIsCover(targetKind === 'monthly' && targetIsCover);
-    setIsVaultOpen(false);
-    showToast(`已将旧版缓存 ${item.dateKey} 载入编辑器`);
   };
+
+  const handleEditVaultCards = async (rawItems: VaultItem[]) => {
+    if (rawItems.length === 0) return;
+
+    const sortedItems = [...rawItems].sort(compareVaultItemsForEdit);
+    const targetKind: VaultKind = sortedItems[0].kind;
+    const isBatchEdit = sortedItems.length > 1;
+    const firstEd = sortedItems.find(it => it.editable)?.editable;
+
+    setCalendarMode(targetKind);
+    setVaultTab(targetKind);
+
+    if (targetKind === 'monthly' && firstEd) {
+      if (firstEd.sizePresetId) setSizePresetId(firstEd.sizePresetId);
+      if (firstEd.monthlySize) setMonthlySize({ ...firstEd.monthlySize });
+      if (typeof firstEd.customRatioW === 'number') setCustomRatioW(firstEd.customRatioW);
+      if (typeof firstEd.customRatioH === 'number') setCustomRatioH(firstEd.customRatioH);
+      if (typeof firstEd.isCustomSize === 'boolean') setIsCustomSize(firstEd.isCustomSize);
+    }
+
+    const frontItems = sortedItems.filter(it => (it.editable?.side ?? getVaultItemSide(it)) === 'front');
+    const backItems = sortedItems.filter(it => (it.editable?.side ?? getVaultItemSide(it)) === 'back');
+    const primarySide: CardSide = frontItems.length > 0 ? 'front' : 'back';
+    setActiveSide(primarySide);
+
+    let restoredTotal = 0;
+
+    const restoreSideItems = async (side: CardSide, sideItems: VaultItem[]) => {
+      if (sideItems.length === 0) return;
+
+      const setTargetStyle = side === 'front' ? setFrontStyle : setBackStyle;
+      const setTargetSlotStyles = side === 'front' ? setFrontSlotStyles : setBackSlotStyles;
+      const setTargetImages = side === 'front' ? setFrontImages : setBackImages;
+      const setTargetActiveId = side === 'front' ? setFrontActiveImageId : setBackActiveImageId;
+      const setTargetDefaultTransform = side === 'front' ? setFrontDefaultTransform : setBackDefaultTransform;
+      const setTargetDefaultIsCover = side === 'front' ? setFrontDefaultIsCover : setBackDefaultIsCover;
+
+      const sideFirstEd = sideItems.find(it => it.editable)?.editable;
+      if (sideFirstEd) {
+        const { sidePatch } = splitPerCardAndSideStyle(cloneCalendarStyle(sideFirstEd.style as CalendarStyleState));
+        setTargetStyle(prev => ({ ...prev, ...sidePatch }));
+        setTargetDefaultTransform({ ...sideFirstEd.defaultTransform });
+      }
+
+      const restoredQueue: CalendarImageItem[] = [];
+      const slotUpdates: Record<string, Partial<CalendarStyleState>> = {};
+      const usedIds = new Set<string>();
+      let restoredSingleCollage = false;
+
+      for (const item of sideItems) {
+        const ed = item.editable;
+        const targetYear = ed?.year ?? item.year;
+        const targetIsCover = targetKind === 'monthly' ? Boolean(ed ? ed.isCover : item.isCover) : false;
+        const rawMonth = ed ? ed.month : (targetIsCover ? 1 : item.month);
+        const targetMonth = Math.max(1, rawMonth || 1);
+        const targetDay = ed?.day ?? item.day ?? 1;
+
+        if (ed) {
+          const fullStyle = cloneCalendarStyle(ed.style as CalendarStyleState);
+          const { perCardPatch } = splitPerCardAndSideStyle(fullStyle);
+          const slotKey = `${targetKind}:${targetIsCover ? 'cover' : formatDateKey(targetKind, targetYear, targetMonth, targetDay)}`;
+          slotUpdates[slotKey] = perCardPatch;
+
+          if (!isBatchEdit && sideItems.length === 1 && ed.collagePhotos && ed.collagePhotos.length > 0) {
+            const collageList = (
+              await Promise.all(
+                ed.collagePhotos.map((vp, idx) =>
+                  restorePhotoFromVault(
+                    vp,
+                    targetYear,
+                    targetMonth,
+                    targetDay,
+                    targetIsCover,
+                    idx === 0 ? perCardPatch : undefined
+                  )
+                )
+              )
+            ).filter((it): it is CalendarImageItem => it !== null);
+            if (collageList.length > 0) {
+              restoredSingleCollage = true;
+              restoredQueue.push(...collageList);
+              restoredTotal += 1;
+            }
+          } else {
+            const primaryPhoto = ed.photo || ed.collagePhotos?.[0];
+            if (primaryPhoto) {
+              const restored = await restorePhotoFromVault(
+                primaryPhoto,
+                targetYear,
+                targetMonth,
+                targetDay,
+                targetIsCover,
+                perCardPatch
+              );
+              if (restored) {
+                let uniqueId = restored.id;
+                while (usedIds.has(uniqueId)) {
+                  uniqueId = `${restored.id}-${restoredQueue.length}-${Math.random().toString(36).slice(2, 5)}`;
+                }
+                usedIds.add(uniqueId);
+                restoredQueue.push({ ...restored, id: uniqueId });
+                restoredTotal += 1;
+              }
+            } else {
+              restoredTotal += 1;
+            }
+          }
+        } else {
+          const legacyItem = await restoreLegacyVaultItem(
+            item,
+            targetYear,
+            targetMonth,
+            targetDay,
+            targetIsCover
+          );
+          if (legacyItem) {
+            restoredQueue.push(legacyItem);
+            restoredTotal += 1;
+          }
+        }
+      }
+
+      if (Object.keys(slotUpdates).length > 0) {
+        setTargetSlotStyles(prev => ({ ...prev, ...slotUpdates }));
+      }
+
+      const firstItem = sideItems[0];
+      const firstEdItem = firstItem.editable;
+      const firstYear = firstEdItem?.year ?? firstItem.year;
+      const firstIsCover = targetKind === 'monthly' ? Boolean(firstEdItem ? firstEdItem.isCover : firstItem.isCover) : false;
+      const firstMonth = Math.max(1, (firstEdItem ? firstEdItem.month : (firstIsCover ? 1 : firstItem.month)) || 1);
+      const firstDay = firstEdItem?.day ?? firstItem.day ?? 1;
+
+      if (side === primarySide) {
+        setDefaultYear(firstYear);
+        setDefaultMonth(firstMonth);
+        setDefaultDay(firstDay);
+      }
+      setTargetDefaultIsCover(targetKind === 'monthly' && firstIsCover);
+
+      if (isBatchEdit) {
+        setTargetImages(restoredQueue);
+        setTargetActiveId(restoredQueue[0]?.id ?? null);
+      } else if (restoredSingleCollage && restoredQueue.length > 0) {
+        setTargetImages(restoredQueue);
+        setTargetActiveId(restoredQueue[0].id);
+      } else if (restoredQueue.length > 0) {
+        const single = restoredQueue[0];
+        const isSameSlot = (it: CalendarImageItem) =>
+          targetKind === 'monthly' && single.isCover
+            ? Boolean(it.isCover)
+            : !it.isCover &&
+              it.year === single.year &&
+              it.month === single.month &&
+              (targetKind === 'daily' ? it.day === single.day : true);
+
+        setTargetImages(prev => {
+          const byIdIdx = prev.findIndex(it => it.id === single.id);
+          let next: CalendarImageItem[];
+          if (byIdIdx >= 0) {
+            next = [...prev];
+            next[byIdIdx] = single;
+          } else {
+            const slotIdx = prev.findIndex(isSameSlot);
+            if (slotIdx >= 0) {
+              next = [...prev];
+              next[slotIdx] = single;
+            } else if (targetKind === 'monthly' && prev.length >= 13) {
+              next = [...prev.slice(0, 12), single];
+            } else {
+              next = [...prev, single];
+            }
+          }
+          return [...next].sort(compareCalendarImagesForQueue);
+        });
+        setTargetActiveId(single.id);
+      } else {
+        setTargetActiveId(null);
+      }
+    };
+
+    await restoreSideItems('front', frontItems);
+    await restoreSideItems('back', backItems);
+
+    if (restoredTotal === 0) {
+      showToast('无法加载选中的仓库图片');
+      return;
+    }
+
+    setIsVaultOpen(false);
+    if (sortedItems.length === 1) {
+      const only = sortedItems[0];
+      showToast(only.editable ? `已载入 ${only.dateKey}，可继续编辑` : `已将旧版缓存 ${only.dateKey} 载入编辑器`);
+    } else {
+      showToast(`已按日期与命名顺序载入 ${sortedItems.length} 张卡片继续编辑`);
+    }
+  };
+
+  const handleEditVaultCard = (item: VaultItem) => handleEditVaultCards([item]);
+
 
   const applyVaultLiveReorder = useCallback((kind: VaultKind, fromId: string, toId: string) => {
     if (fromId === toId) return;
@@ -5560,7 +6010,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   const hasCustomVaultOrder = activeVaultList.some(item => typeof item.sortOrder === 'number');
 
   return (
-    <div className={`${embedded ? 'relative w-full h-full' : 'fixed inset-0 z-50'} ${theme.textMain} font-sans flex flex-col overflow-y-auto lg:overflow-hidden bg-transparent`}>
+    <div className={`${embedded ? 'relative w-full h-full' : 'fixed inset-0 z-50'} ${theme.textMain} font-sans flex flex-col overflow-y-auto no-scrollbar lg:overflow-hidden bg-transparent`}>
       <style>{`
         .no-scrollbar::-webkit-scrollbar { display: none; }
         .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
@@ -5604,6 +6054,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       {/* FULL SCREEN PREVIEW MODAL */}
       {previewSrc && (
         <div
+          data-mobile-ignore-scroll="true"
           className={`fixed inset-0 z-[100] flex items-center justify-center bg-black/90 backdrop-blur-md p-4 transition-all duration-300 ease-out ${isPreviewVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
           onClick={handleClosePreview}
         >
@@ -5623,6 +6074,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       <AnimatePresence>
         {isVaultOpen && (
           <motion.div
+            data-mobile-ignore-scroll="true"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -5728,6 +6180,21 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                           triggerClassName="h-[30px] px-3 rounded-xl text-xs whitespace-nowrap"
                         />
                       </div>
+                      {activeSelectedCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const selectedItems = activeVaultList.filter(i => vaultSelectedIds.includes(i.id));
+                            handleEditVaultCards(selectedItems);
+                          }}
+                          disabled={isProcessing}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-medium border ${theme.border} ${theme.btnBg} flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap`}
+                          title="按原有日期与命名顺序将多张勾选卡片一起调回编辑器继续编辑"
+                        >
+                          <Pencil size={13} />
+                          继续编辑 ({activeSelectedCount})
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleExportVaultPdf(vaultTab, activeSelectedCount > 0)}
@@ -5913,113 +6380,115 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       </AnimatePresence>
 
       {/* HEADER */}
-      <header
-        className={`relative z-20 h-16 flex items-center justify-between px-3 md:px-8 shrink-0 sticky top-0 lg:static ${embedded ? 'lg:hidden' : ''}`}
-        style={glassHeaderStyle(isDark)}
-      >
-        <div className="flex items-center gap-2 md:gap-4 min-w-0">
-          <button
-            onClick={onBack}
-            className={`w-8 h-8 md:w-10 md:h-10 rounded-full ${theme.btnBg} border ${theme.border} flex items-center justify-center transition-all duration-300 hover:scale-105 active:scale-95 group shadow-sm shrink-0`}
-          >
-            <ArrowLeft className={`w-4 h-4 md:w-5 md:h-5 ${theme.textMain} group-hover:-translate-x-0.5 transition-transform`} />
-          </button>
-          <h1 className={`text-sm md:text-xl font-bold tracking-tight ${theme.textHighlight} flex items-center gap-2 md:gap-3 truncate`}>
-            <div className={`p-1.5 md:p-2 rounded-xl border shadow-sm shrink-0 ${isDark ? 'bg-white/5 border-white/10 text-white' : 'bg-black/5 border-black/5 text-slate-900'}`}>
-              <CalendarDays className="w-4 h-4 md:w-5 md:h-5" />
-            </div>
-            <span className="whitespace-nowrap">日历编辑器</span>
-          </h1>
-        </div>
+      {!embedded && (
+        <header
+          className="relative z-20 h-16 flex items-center justify-between px-3 md:px-8 shrink-0 sticky top-0 lg:static"
+          style={glassHeaderStyle(isDark)}
+        >
+          <div className="flex items-center gap-2 md:gap-4 min-w-0">
+            <button
+              onClick={onBack}
+              className={`w-8 h-8 md:w-10 md:h-10 rounded-full ${theme.btnBg} border ${theme.border} flex items-center justify-center transition-all duration-300 hover:scale-105 active:scale-95 group shadow-sm shrink-0`}
+            >
+              <ArrowLeft className={`w-4 h-4 md:w-5 md:h-5 ${theme.textMain} group-hover:-translate-x-0.5 transition-transform`} />
+            </button>
+            <h1 className={`text-sm md:text-xl font-bold tracking-tight ${theme.textHighlight} flex items-center gap-2 md:gap-3 truncate`}>
+              <div className={`p-1.5 md:p-2 rounded-xl border shadow-sm shrink-0 ${isDark ? 'bg-white/5 border-white/10 text-white' : 'bg-black/5 border-black/5 text-slate-900'}`}>
+                <CalendarDays className="w-4 h-4 md:w-5 md:h-5" />
+              </div>
+              <span className="whitespace-nowrap">日历编辑器</span>
+            </h1>
+          </div>
 
-        <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={handleUndo}
-            disabled={!canUndo}
-            className={`h-9 w-9 md:w-auto md:px-2.5 rounded-xl font-medium text-xs border ${theme.border} ${theme.btnBg} inline-flex items-center justify-center gap-1 leading-none disabled:opacity-35 disabled:pointer-events-none transition-all active:scale-95 ${theme.textHighlight}`}
-            title="撤销 (Ctrl/Cmd+Z)"
-          >
-            <Undo2 size={14} />
-            <span className="hidden lg:inline">撤销</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleRedo}
-            disabled={!canRedo}
-            className={`h-9 w-9 md:w-auto md:px-2.5 rounded-xl font-medium text-xs border ${theme.border} ${theme.btnBg} inline-flex items-center justify-center gap-1 leading-none disabled:opacity-35 disabled:pointer-events-none transition-all active:scale-95 ${theme.textHighlight}`}
-            title="重做 (Ctrl/Cmd+Shift+Z)"
-          >
-            <Redo2 size={14} />
-            <span className="hidden lg:inline">重做</span>
-          </button>
+          <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={!canUndo}
+              className={`h-9 w-9 md:w-auto md:px-2.5 rounded-xl font-medium text-xs border ${theme.border} ${theme.btnBg} inline-flex items-center justify-center gap-1 leading-none disabled:opacity-35 disabled:pointer-events-none transition-all active:scale-95 ${theme.textHighlight}`}
+              title="撤销 (Ctrl/Cmd+Z)"
+            >
+              <Undo2 size={14} />
+              <span className="hidden lg:inline">撤销</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleRedo}
+              disabled={!canRedo}
+              className={`h-9 w-9 md:w-auto md:px-2.5 rounded-xl font-medium text-xs border ${theme.border} ${theme.btnBg} inline-flex items-center justify-center gap-1 leading-none disabled:opacity-35 disabled:pointer-events-none transition-all active:scale-95 ${theme.textHighlight}`}
+              title="重做 (Ctrl/Cmd+Shift+Z)"
+            >
+              <Redo2 size={14} />
+              <span className="hidden lg:inline">重做</span>
+            </button>
 
-          <button
-            onClick={() => { setVaultTab(calendarMode); setIsVaultOpen(true); }}
-            className={`h-9 px-2.5 md:px-3.5 rounded-xl font-medium text-xs md:text-sm border ${theme.border} ${theme.btnBg} inline-flex items-center gap-1.5 leading-none transition-all active:scale-95 ${theme.textHighlight}`}
-            title="打开缓存仓库"
-          >
-            <Archive size={15} />
-            <span className="hidden sm:inline">仓库</span>
-            {vaultItems.length > 0 && (
-              <span className="h-4 min-w-[16px] px-1 text-[10px] font-bold rounded bg-white/15 inline-flex items-center justify-center leading-none tabular-nums">
-                {vaultItems.length}
-              </span>
+            <button
+              onClick={() => { setVaultTab(calendarMode); setIsVaultOpen(true); }}
+              className={`h-9 px-2.5 md:px-3.5 rounded-xl font-medium text-xs md:text-sm border ${theme.border} ${theme.btnBg} inline-flex items-center gap-1.5 leading-none transition-all active:scale-95 ${theme.textHighlight}`}
+              title="打开缓存仓库"
+            >
+              <Archive size={15} />
+              <span className="hidden sm:inline">仓库</span>
+              {vaultItems.length > 0 && (
+                <span className="h-4 min-w-[16px] px-1 text-[10px] font-bold rounded bg-white/15 inline-flex items-center justify-center leading-none tabular-nums">
+                  {vaultItems.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              onClick={handleSaveCurrentToVault}
+              disabled={isProcessing}
+              className={`h-9 px-2.5 md:px-3.5 rounded-xl font-medium text-xs md:text-sm border ${theme.border} ${theme.btnBg} inline-flex items-center gap-1.5 leading-none disabled:opacity-50 transition-all active:scale-95 ${theme.textHighlight}`}
+              title="将当前卡片存入仓库"
+            >
+              <Save size={15} />
+              <span className="hidden md:inline">存入仓库</span>
+            </button>
+
+            {images.length > 1 && (
+              <button
+                onClick={handleBatchSaveToVault}
+                disabled={isProcessing}
+                className={`hidden sm:inline-flex h-9 px-3 rounded-xl font-medium text-xs border ${theme.border} ${theme.btnBg} items-center gap-1.5 leading-none disabled:opacity-50 transition-all active:scale-95 ${theme.textHighlight}`}
+                title="将所有已上传卡片存入仓库"
+              >
+                <Save size={14} />
+                <span>批量存入</span>
+              </button>
             )}
-          </button>
 
-          <button
-            onClick={handleSaveCurrentToVault}
-            disabled={isProcessing}
-            className={`h-9 px-2.5 md:px-3.5 rounded-xl font-medium text-xs md:text-sm border ${theme.border} ${theme.btnBg} inline-flex items-center gap-1.5 leading-none disabled:opacity-50 transition-all active:scale-95 ${theme.textHighlight}`}
-            title="将当前卡片存入仓库"
-          >
-            <Save size={15} />
-            <span className="hidden md:inline">存入仓库</span>
-          </button>
-
-          {images.length > 1 && (
             <button
-              onClick={handleBatchSaveToVault}
+              onClick={handleDownloadCurrent}
               disabled={isProcessing}
-              className={`hidden sm:inline-flex h-9 px-3 rounded-xl font-medium text-xs border ${theme.border} ${theme.btnBg} items-center gap-1.5 leading-none disabled:opacity-50 transition-all active:scale-95 ${theme.textHighlight}`}
-              title="将所有已上传卡片存入仓库"
+              className={`h-9 px-2.5 md:px-3.5 rounded-xl font-medium text-xs md:text-sm border ${theme.border} ${theme.btnBg} inline-flex items-center gap-1.5 leading-none disabled:opacity-50 transition-all active:scale-95 ${theme.textHighlight}`}
             >
-              <Save size={14} />
-              <span>批量存入</span>
+              {isProcessing && !exportProgress ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+              <span className="hidden sm:inline">导出</span>
             </button>
-          )}
 
-          <button
-            onClick={handleDownloadCurrent}
-            disabled={isProcessing}
-            className={`h-9 px-2.5 md:px-3.5 rounded-xl font-medium text-xs md:text-sm border ${theme.border} ${theme.btnBg} inline-flex items-center gap-1.5 leading-none disabled:opacity-50 transition-all active:scale-95 ${theme.textHighlight}`}
-          >
-            {isProcessing && !exportProgress ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
-            <span className="hidden sm:inline">导出</span>
-          </button>
-
-          {images.length > 1 && (
-            <button
-              onClick={handleBatchExport}
-              disabled={isProcessing}
-              className={`h-9 px-3 md:px-4 rounded-xl font-medium text-xs md:text-sm shadow-lg inline-flex items-center gap-1.5 leading-none disabled:opacity-50 transition-all active:scale-95 ${theme.primaryBtnBg}`}
-            >
-              {isProcessing ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
-              <span>
-                {isProcessing && exportProgress ? exportProgress : `ZIP (${images.length})`}
-              </span>
-            </button>
-          )}
-        </div>
-      </header>
+            {images.length > 1 && (
+              <button
+                onClick={handleBatchExport}
+                disabled={isProcessing}
+                className={`h-9 px-3 md:px-4 rounded-xl font-medium text-xs md:text-sm shadow-lg inline-flex items-center gap-1.5 leading-none disabled:opacity-50 transition-all active:scale-95 ${theme.primaryBtnBg}`}
+              >
+                {isProcessing ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+                <span>
+                  {isProcessing && exportProgress ? exportProgress : `ZIP (${images.length})`}
+                </span>
+              </button>
+            )}
+          </div>
+        </header>
+      )}
 
       {/* MAIN CONTENT */}
-      <div className="relative z-10 flex flex-1 flex-col lg:flex-row min-h-0 w-full p-2 md:p-6 gap-3 md:gap-6 pt-2 lg:p-0 lg:gap-0">
+      <div className="relative z-10 flex flex-1 flex-col lg:flex-row min-h-0 w-full p-0 gap-0">
 
         {/* LEFT SIDEBAR */}
         <aside
-          className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col order-2 lg:order-1 h-[48%] lg:h-full relative overflow-hidden lg:border-r border-t lg:border-t-0 ${theme.border}`}
+          className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col order-2 lg:order-1 h-[48%] lg:h-full relative overflow-hidden rounded-none lg:border-r border-t lg:border-t-0 ${theme.border}`}
           style={uiPanelStyle}
         >
           {/* Sidebar Section Tabs + Front/Back Switcher */}
@@ -6051,7 +6520,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
             />
           </div>
 
-          <div className="flex-1 overflow-y-auto no-scrollbar p-4 md:p-5 space-y-4">
+          <div className="flex-1 overflow-y-auto no-scrollbar p-4 pb-20 lg:p-5 lg:pb-5 space-y-4">
             <input type="file" multiple ref={fileInputRef} className="hidden" onChange={handleFileUpload} accept="image/*" />
 
             {/* --- TAB: 基础 --- */}
@@ -7945,63 +8414,80 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
 
         {/* RIGHT PREVIEW */}
         <main
-          className="flex-1 flex flex-col order-1 lg:order-2 min-h-0 min-w-0 relative rounded-[24px] lg:rounded-none overflow-hidden transition-all items-center"
-          style={glassPreviewStyle(isDark)}
+          className="flex-1 flex flex-col order-1 lg:order-2 min-h-0 min-w-0 relative rounded-none overflow-hidden transition-all items-center"
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
             if (e.dataTransfer.files?.length) processFiles(Array.from(e.dataTransfer.files));
           }}
         >
-          {/* Desktop Action Bar + Drag Target Switcher above Preview */}
-          <div className="hidden lg:flex w-full items-center justify-between px-5 pt-4 pb-2 gap-3 shrink-0 z-30">
-            <div className="flex items-center gap-2 shrink-0">
-              <LiquidSegmented
-                value={dragTarget}
-                onChange={setDragTarget}
-                isDark={isDark}
-                fullWidth={false}
-                size="xs"
-                options={[
-                  { value: 'auto', label: '智能拖动' },
-                  { value: 'photo', label: '调整图片' },
-                  { value: 'calendar', label: calendarMode === 'daily' ? '调整日期' : '调整月历' },
-                ]}
-              />
+          {/* Preview frosted glass backdrop — stops above the open mobile queue so the queue blurs the raw wallpaper identically to <aside> */}
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-0 top-0 pointer-events-none z-0"
+            style={{
+              ...glassPreviewStyle(isDark),
+              bottom:
+                !isDesktopViewport && images.length > 0 && isMobileQueueOpen
+                  ? `${mobileQueueCutPx}px`
+                  : '0px',
+            }}
+          />
+
+          {/* Action Bar + Drag Target Switcher above Preview */}
+          <div className="relative flex w-full items-center justify-between px-2 pt-2 pb-1 lg:px-5 lg:pt-4 lg:pb-2 gap-1.5 lg:gap-3 shrink-0 z-30">
+            <div className="flex items-center gap-1 lg:gap-2 shrink-0">
+              <div className="hidden lg:block shrink-0">
+                <LiquidSegmented
+                  value={dragTarget}
+                  onChange={setDragTarget}
+                  isDark={isDark}
+                  fullWidth={false}
+                  size="xs"
+                  options={[
+                    { value: 'auto', label: '智能拖动' },
+                    { value: 'photo', label: '调整图片' },
+                    { value: 'calendar', label: calendarMode === 'daily' ? '调整日期' : '调整月历' },
+                  ]}
+                />
+              </div>
               <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
                   onClick={handleUndo}
                   disabled={!canUndo}
-                  className={`h-8 px-2.5 rounded-[8px] font-medium text-xs inline-flex items-center gap-1 leading-none disabled:opacity-35 disabled:pointer-events-none ${theme.btnBg}`}
+                  className={`h-8 w-8 sm:w-auto sm:px-2 lg:px-2.5 rounded-[8px] font-medium text-xs inline-flex items-center justify-center gap-1 leading-none whitespace-nowrap disabled:opacity-35 disabled:pointer-events-none ${theme.btnBg}`}
                   title="撤销 (Ctrl/Cmd+Z)"
+                  aria-label="撤销"
                 >
                   <Undo2 size={13} />
-                  <span>撤销</span>
+                  <span className="hidden sm:inline">撤销</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleRedo}
                   disabled={!canRedo}
-                  className={`h-8 px-2.5 rounded-[8px] font-medium text-xs inline-flex items-center gap-1 leading-none disabled:opacity-35 disabled:pointer-events-none ${theme.btnBg}`}
+                  className={`h-8 w-8 sm:w-auto sm:px-2 lg:px-2.5 rounded-[8px] font-medium text-xs inline-flex items-center justify-center gap-1 leading-none whitespace-nowrap disabled:opacity-35 disabled:pointer-events-none ${theme.btnBg}`}
                   title="重做 (Ctrl/Cmd+Shift+Z)"
+                  aria-label="重做"
                 >
                   <Redo2 size={13} />
-                  <span>重做</span>
+                  <span className="hidden sm:inline">重做</span>
                 </button>
               </div>
             </div>
 
             {embedded && (
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => { setVaultTab(calendarMode); setIsVaultOpen(true); }}
-                  className={`h-8 px-3 rounded-[8px] font-medium text-xs inline-flex items-center gap-1.5 leading-none ${theme.btnBg}`}
+                  className={`h-8 px-2 sm:px-2.5 lg:px-3 rounded-[8px] font-medium text-xs inline-flex items-center gap-1 sm:gap-1.5 leading-none whitespace-nowrap ${theme.btnBg}`}
                   title="打开缓存仓库"
+                  aria-label="打开缓存仓库"
                 >
                   <Archive size={13} />
-                  <span>仓库</span>
+                  <span className="hidden sm:inline">仓库</span>
                   {vaultItems.length > 0 && (
                     <span className="h-4 min-w-[16px] px-1 text-[10px] font-semibold rounded bg-black/10 dark:bg-white/15 inline-flex items-center justify-center leading-none tabular-nums">
                       {vaultItems.length}
@@ -8012,18 +8498,19 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                   type="button"
                   onClick={handleSaveCurrentToVault}
                   disabled={isProcessing}
-                  className={`h-8 px-3 rounded-[8px] font-medium text-xs inline-flex items-center gap-1.5 leading-none disabled:opacity-45 ${theme.btnBg}`}
+                  className={`h-8 w-8 sm:w-auto sm:px-2.5 lg:px-3 rounded-[8px] font-medium text-xs inline-flex items-center justify-center gap-1.5 leading-none whitespace-nowrap disabled:opacity-45 ${theme.btnBg}`}
                   title="将当前卡片存入仓库"
+                  aria-label="将当前卡片存入仓库"
                 >
                   <Save size={13} />
-                  <span>存入仓库</span>
+                  <span className="hidden sm:inline">存入</span>
                 </button>
                 {images.length > 1 && (
                   <button
                     type="button"
                     onClick={handleBatchSaveToVault}
                     disabled={isProcessing}
-                    className={`h-8 px-3 rounded-[8px] font-medium text-xs inline-flex items-center gap-1.5 leading-none disabled:opacity-45 ${theme.btnBg}`}
+                    className={`hidden md:inline-flex h-8 px-2.5 lg:px-3 rounded-[8px] font-medium text-xs items-center gap-1.5 leading-none whitespace-nowrap disabled:opacity-45 ${theme.btnBg}`}
                     title="将所有已上传卡片存入仓库"
                   >
                     <Save size={13} />
@@ -8034,21 +8521,24 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                   type="button"
                   onClick={handleDownloadCurrent}
                   disabled={isProcessing}
-                  className={`h-8 px-3 rounded-[8px] font-medium text-xs inline-flex items-center gap-1.5 leading-none disabled:opacity-45 ${theme.btnBg}`}
+                  className={`h-8 w-8 sm:w-auto sm:px-2.5 lg:px-3 rounded-[8px] font-medium text-xs inline-flex items-center justify-center gap-1.5 leading-none whitespace-nowrap disabled:opacity-45 ${theme.btnBg}`}
+                  title="导出当前"
+                  aria-label="导出当前"
                 >
                   {isProcessing && !exportProgress ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
-                  <span>导出</span>
+                  <span className="hidden sm:inline">导出</span>
                 </button>
                 {images.length > 1 && (
                   <button
                     type="button"
                     onClick={handleBatchExport}
                     disabled={isProcessing}
-                    className={`h-8 px-3.5 rounded-[8px] font-medium text-xs inline-flex items-center gap-1.5 leading-none disabled:opacity-45 ${theme.primaryBtnBg}`}
+                    className={`h-8 px-2 sm:px-3 lg:px-3.5 rounded-[8px] font-medium text-xs inline-flex items-center gap-1 leading-none whitespace-nowrap disabled:opacity-45 ${theme.primaryBtnBg}`}
+                    title="批量导出 ZIP"
                   >
                     {isProcessing ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
                     <span>
-                      {isProcessing && exportProgress ? exportProgress : `ZIP (${images.length})`}
+                      {isProcessing && exportProgress ? exportProgress : `ZIP(${images.length})`}
                     </span>
                   </button>
                 )}
@@ -8056,15 +8546,14 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
             )}
           </div>
 
-          {/* Mobile Floating Drag Target Switcher */}
-          <div className="lg:hidden absolute top-4 left-1/2 -translate-x-1/2 z-30 shrink-0">
+          {/* Mobile Drag Target Switcher */}
+          <div className="relative lg:hidden flex justify-center pb-1 shrink-0 z-20">
             <LiquidSegmented
               value={dragTarget}
               onChange={setDragTarget}
               isDark={isDark}
               fullWidth={false}
               size="xs"
-              className="backdrop-blur-xl"
               options={[
                 { value: 'auto', label: '智能拖动' },
                 { value: 'photo', label: '调整图片' },
@@ -8073,7 +8562,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
             />
           </div>
 
-          <div className="flex-1 w-full min-h-0 relative flex items-center justify-center p-4 pt-16 lg:p-8 lg:pt-2">
+          <div className="flex-1 w-full min-h-0 relative z-10 flex items-center justify-center p-2 pt-0.5 lg:p-8 lg:pt-2">
             <div
               ref={canvasWrapRef}
               className={`relative group/canvas rounded-xl overflow-hidden ${
@@ -8218,67 +8707,254 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           </div>
 
           {images.length > 0 && (
-            <div className={`w-full px-4 py-2.5 border-t ${theme.border} flex items-center gap-2 overflow-x-auto no-scrollbar shrink-0`}>
-              <MotionReorderGroup
-                axis="x"
-                values={images.map(img => img.id)}
-                onReorder={reorderImagesByIds}
-                className="flex items-center gap-2 list-none m-0 p-0"
-              >
-                {images.map((img, idx) => (
-                  <MotionReorderItem
-                    key={img.id}
-                    value={img.id}
-                    layout="position"
-                    transition={{ type: 'spring', stiffness: 340, damping: 33, mass: 0.85 }}
-                    whileDrag={{
-                      scale: 1.07,
-                      y: -2,
-                      boxShadow: '0 10px 24px -4px rgba(0, 0, 0, 0.42)',
-                      zIndex: 30,
-                    }}
-                    whileHover={{ scale: 1.03 }}
-                    whileTap={{ scale: 0.97 }}
-                    onDragStart={() => {
-                      thumbDragHappenedRef.current = false;
-                    }}
-                    onDrag={() => {
-                      thumbDragHappenedRef.current = true;
-                    }}
-                    onDragEnd={() => {
-                      setTimeout(() => {
+            <>
+              {/* Desktop fixed bottom thumbnail strip */}
+              <div className={`hidden lg:flex relative z-10 w-full px-4 py-2.5 border-t ${theme.border} items-center gap-2 overflow-x-auto no-scrollbar shrink-0`}>
+                <MotionReorderGroup
+                  axis="x"
+                  values={images.map(img => img.id)}
+                  onReorder={reorderImagesByIds}
+                  className="flex items-center gap-2 list-none m-0 p-0"
+                >
+                  {images.map((img, idx) => (
+                    <MotionReorderItem
+                      key={img.id}
+                      value={img.id}
+                      layout="position"
+                      transition={{ type: 'spring', stiffness: 340, damping: 33, mass: 0.85 }}
+                      whileDrag={{
+                        scale: 1.07,
+                        y: -2,
+                        boxShadow: '0 10px 24px -4px rgba(0, 0, 0, 0.42)',
+                        zIndex: 30,
+                      }}
+                      whileHover={{ scale: 1.03 }}
+                      whileTap={{ scale: 0.97 }}
+                      onDragStart={() => {
                         thumbDragHappenedRef.current = false;
-                      }, 60);
+                      }}
+                      onDrag={() => {
+                        thumbDragHappenedRef.current = true;
+                      }}
+                      onDragEnd={() => {
+                        setTimeout(() => {
+                          thumbDragHappenedRef.current = false;
+                        }, 60);
+                      }}
+                      onClick={() => {
+                        if (thumbDragHappenedRef.current) return;
+                        setActiveImageId(img.id);
+                      }}
+                      className={`relative shrink-0 w-12 h-12 rounded-[8px] overflow-hidden border-2 cursor-grab active:cursor-grabbing select-none transition-colors ${
+                        activeImageId === img.id
+                          ? (isDark ? 'border-white shadow-md' : 'border-[#141416] shadow-md')
+                          : 'border-transparent opacity-70 hover:opacity-100'
+                      }`}
+                      title={`${img.name}（可拖拽调换顺序）`}
+                    >
+                      <img src={img.thumbSrc} alt={img.name} decoding="async" draggable={false} className="w-full h-full object-cover pointer-events-none" />
+                      <span className="pointer-events-none absolute top-0.5 left-0.5 bg-black/65 text-white text-[8px] font-bold font-mono leading-none px-1 py-0.5 rounded-[4px]">
+                        {idx + 1}
+                      </span>
+                      <span className="pointer-events-none absolute bottom-0 inset-x-0 bg-black/65 text-white text-[9px] font-bold font-mono leading-tight py-0.5 text-center">
+                        {calendarMode === 'daily' ? `${img.month}/${img.day}` : img.isCover ? '封面' : `${img.month}月`}{sideSuffix}
+                      </span>
+                    </MotionReorderItem>
+                  ))}
+                </MotionReorderGroup>
+                <button
+                  onClick={() => fileInputRef.current?.click()}
+                  className={`shrink-0 w-12 h-12 rounded-lg border border-dashed ${theme.border} ${theme.btnBg} flex items-center justify-center opacity-70 hover:opacity-100`}
+                  title="继续添加图片"
+                >
+                  <Upload size={16} />
+                </button>
+              </div>
+
+              {/* Mobile docked floating thumbnail queue overlay (flush bottom, page-matched panel style, horizontal scroll + fluid drag reorder) */}
+              <div className="lg:hidden absolute bottom-0 inset-x-0 z-30 flex flex-col items-center pointer-events-none">
+                <AnimatePresence mode="wait" initial={false}>
+                  {isMobileQueueOpen ? (
+                    <motion.div
+                      ref={setMobileQueueDrawerNode}
+                      key="mobile-queue-open"
+                      initial={{ opacity: 0.96 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                      style={uiPanelStyle}
+                      className={`pointer-events-auto w-full min-w-0 rounded-none border-t border-b-0 ${theme.border}`}
+                      data-mobile-ignore-scroll="true"
+                    >
+                      <motion.div
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      >
+                      <div className={`flex items-center justify-between px-3 py-1.5 border-b ${theme.border}`}>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className={`text-[11px] font-semibold tabular-nums whitespace-nowrap ${theme.textHighlight}`}>
+                            图片列表 ({images.length})
+                          </span>
+                          {images.length > 1 && (
+                            <span className={`text-[10px] truncate ${theme.textMuted}`}>
+                              · 长按拖动排序
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setIsMobileQueueOpen(false)}
+                          className={`inline-flex items-center gap-0.5 text-[11px] font-medium px-1.5 py-0.5 rounded-[6px] shrink-0 transition-opacity opacity-80 hover:opacity-100 ${theme.textMain}`}
+                          title="收起图片列表"
+                          aria-label="收起图片列表"
+                        >
+                          <span>收起</span>
+                          <ChevronDown size={13} />
+                        </button>
+                      </div>
+                      <div
+                        ref={mobileQueueScrollRef}
+                        onWheel={(e) => {
+                          const el = mobileQueueScrollRef.current;
+                          if (!el || el.scrollWidth <= el.clientWidth) return;
+                          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                            el.scrollLeft += e.deltaY;
+                          }
+                        }}
+                        style={{
+                          WebkitOverflowScrolling: 'touch',
+                          touchAction: mobileDragId ? 'none' : 'pan-x',
+                        }}
+                        className="w-full min-w-0 overflow-x-auto overflow-y-hidden no-scrollbar px-2.5 py-2 flex items-center gap-2 select-none"
+                      >
+                        {images.map((img, idx) => {
+                          const isDraggingThis = mobileDragId === img.id;
+                          return (
+                            <motion.div
+                              key={img.id}
+                              ref={(node) => {
+                                if (node) {
+                                  mobileThumbElsRef.current.set(img.id, node);
+                                } else {
+                                  mobileThumbElsRef.current.delete(img.id);
+                                }
+                              }}
+                              layout="position"
+                              transition={VAULT_REORDER_SPRING}
+                              onPointerDown={(e) => handleMobileThumbPointerDown(e, img.id)}
+                              onClick={() => {
+                                if (mobileThumbDragHappenedRef.current) return;
+                                setActiveImageId(img.id);
+                              }}
+                              className={`relative shrink-0 w-12 h-12 rounded-[8px] overflow-hidden border-2 cursor-grab active:cursor-grabbing select-none transition-[border-color,opacity,transform] ${
+                                isDraggingThis
+                                  ? 'opacity-25 scale-95 border-dashed border-current'
+                                  : activeImageId === img.id
+                                    ? (isDark ? 'border-white shadow-md' : 'border-[#141416] shadow-md')
+                                    : 'border-transparent opacity-75'
+                              }`}
+                              title={`${img.name}（长按或拖动可调换顺序）`}
+                              role="button"
+                              tabIndex={0}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setActiveImageId(img.id);
+                                }
+                              }}
+                            >
+                              <img
+                                src={img.thumbSrc}
+                                alt={img.name}
+                                decoding="async"
+                                draggable={false}
+                                className="w-full h-full object-cover pointer-events-none select-none"
+                              />
+                              <span className="pointer-events-none absolute top-0.5 left-0.5 bg-black/65 text-white text-[8px] font-bold font-mono leading-none px-1 py-0.5 rounded-[4px]">
+                                {idx + 1}
+                              </span>
+                              <span className="pointer-events-none absolute bottom-0 inset-x-0 bg-black/65 text-white text-[9px] font-bold font-mono leading-tight py-0.5 text-center">
+                                {calendarMode === 'daily' ? `${img.month}/${img.day}` : img.isCover ? '封面' : `${img.month}月`}{sideSuffix}
+                              </span>
+                            </motion.div>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          className={`shrink-0 w-12 h-12 rounded-[8px] border border-dashed ${theme.border} ${theme.btnBg} flex items-center justify-center opacity-75 hover:opacity-100`}
+                          title="继续添加图片"
+                          aria-label="继续添加图片"
+                        >
+                          <Upload size={15} />
+                        </button>
+                      </div>
+                      </motion.div>
+                    </motion.div>
+                  ) : (
+                    <motion.button
+                      key="mobile-queue-closed"
+                      type="button"
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: 8 }}
+                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      onClick={() => setIsMobileQueueOpen(true)}
+                      style={uiPanelStyle}
+                      className={`pointer-events-auto h-7 px-3.5 rounded-t-[10px] border-t border-x border-b-0 ${theme.border} inline-flex items-center gap-1.5 text-[11px] font-medium ${theme.textHighlight}`}
+                      title="展开图片列表"
+                      aria-label="展开图片列表"
+                    >
+                      <ChevronUp size={13} />
+                      <span>图片列表 ({images.length})</span>
+                    </motion.button>
+                  )}
+                </AnimatePresence>
+              </div>
+
+              {typeof document !== 'undefined' && mobileDragId && mobileDragBox && (() => {
+                const draggedIdx = images.findIndex(item => item.id === mobileDragId);
+                const draggedItem = draggedIdx >= 0 ? images[draggedIdx] : null;
+                if (!draggedItem) return null;
+                return createPortal(
+                  <motion.div
+                    style={{
+                      position: 'fixed',
+                      left: 0,
+                      top: 0,
+                      x: mobileGhostX,
+                      y: mobileGhostY,
+                      width: mobileDragBox.w,
+                      height: mobileDragBox.h,
+                      zIndex: 120,
+                      pointerEvents: 'none',
+                      boxShadow: '0 12px 28px -4px rgba(0, 0, 0, 0.45)',
                     }}
-                    onClick={() => {
-                      if (thumbDragHappenedRef.current) return;
-                      setActiveImageId(img.id);
-                    }}
-                    className={`relative shrink-0 w-12 h-12 rounded-[8px] overflow-hidden border-2 cursor-grab active:cursor-grabbing select-none transition-colors ${
-                      activeImageId === img.id
-                        ? (isDark ? 'border-white shadow-md' : 'border-[#141416] shadow-md')
-                        : 'border-transparent opacity-70 hover:opacity-100'
+                    initial={{ scale: 1 }}
+                    animate={{ scale: 1.09 }}
+                    transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+                    className={`rounded-[8px] overflow-hidden border-2 ${
+                      isDark ? 'border-white' : 'border-[#141416]'
                     }`}
-                    title={`${img.name}（可拖拽调换顺序）`}
                   >
-                    <img src={img.thumbSrc} alt={img.name} decoding="async" draggable={false} className="w-full h-full object-cover pointer-events-none" />
-                    <span className="pointer-events-none absolute top-0.5 left-0.5 bg-black/65 text-white text-[8px] font-bold font-mono leading-none px-1 py-0.5 rounded-[4px]">
-                      {idx + 1}
+                    <img
+                      src={draggedItem.thumbSrc}
+                      alt={draggedItem.name}
+                      draggable={false}
+                      className="w-full h-full object-cover"
+                    />
+                    <span className="absolute top-0.5 left-0.5 bg-black/75 text-white text-[8px] font-bold font-mono leading-none px-1 py-0.5 rounded-[4px]">
+                      {draggedIdx + 1}
                     </span>
-                    <span className="pointer-events-none absolute bottom-0 inset-x-0 bg-black/65 text-white text-[9px] font-bold font-mono leading-tight py-0.5 text-center">
-                      {calendarMode === 'daily' ? `${img.month}/${img.day}` : img.isCover ? '封面' : `${img.month}月`}{sideSuffix}
+                    <span className="absolute bottom-0 inset-x-0 bg-black/75 text-white text-[9px] font-bold font-mono leading-tight py-0.5 text-center">
+                      {calendarMode === 'daily' ? `${draggedItem.month}/${draggedItem.day}` : draggedItem.isCover ? '封面' : `${draggedItem.month}月`}{sideSuffix}
                     </span>
-                  </MotionReorderItem>
-                ))}
-              </MotionReorderGroup>
-              <button
-                onClick={() => fileInputRef.current?.click()}
-                className={`shrink-0 w-12 h-12 rounded-lg border border-dashed ${theme.border} ${theme.btnBg} flex items-center justify-center opacity-70 hover:opacity-100`}
-                title="继续添加图片"
-              >
-                <Upload size={16} />
-              </button>
-            </div>
+                  </motion.div>,
+                  document.body
+                );
+              })()}
+            </>
           )}
         </main>
       </div>

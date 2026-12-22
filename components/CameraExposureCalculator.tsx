@@ -650,8 +650,9 @@ const CameraExposureCalculator: React.FC<CameraExposureCalculatorProps> = ({ onB
          .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
        `}</style>
 
-       {/* HEADER */}
-       <header className={`relative z-20 h-16 flex items-center justify-between px-4 shrink-0 ${embedded ? 'lg:hidden' : ''}`} 
+       {/* HEADER (standalone only) */}
+       {!embedded && (
+       <header className="relative z-20 h-16 flex items-center justify-between px-4 shrink-0" 
         style={glassHeaderStyle(isDark)}>
           <div className="flex items-center gap-2 md:gap-4">
               <button onClick={onBack} className={`w-8 h-8 md:w-10 md:h-10 rounded-full ${theme.btnBg} border ${theme.border} flex items-center justify-center transition-all active:scale-95`}>
@@ -668,12 +669,13 @@ const CameraExposureCalculator: React.FC<CameraExposureCalculatorProps> = ({ onB
              <RotateCcw size={18} />
           </button>
        </header>
+       )}
 
        {/* CONTENT - SPLIT LAYOUT */}
-       <main className="flex-1 overflow-y-auto lg:overflow-hidden flex flex-col lg:flex-row gap-4 lg:gap-0 p-4 md:p-6 pb-24 lg:p-0 relative w-full">
+       <main className="flex-1 overflow-y-auto no-scrollbar lg:overflow-hidden flex flex-col lg:flex-row gap-0 p-0 relative w-full">
           
           {/* LEFT: INPUTS */}
-          <aside className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col lg:h-full lg:overflow-y-auto no-scrollbar lg:border-r ${theme.border}`} style={panelStyle}>
+          <aside className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col lg:h-full lg:overflow-y-auto no-scrollbar border-b lg:border-b-0 lg:border-r ${theme.border} rounded-none`} style={panelStyle}>
               <section className="p-4 md:p-5 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className={`text-xs font-bold tracking-[0.01em] ${theme.textHighlight}`}>测光数据</h2>
@@ -717,34 +719,37 @@ const CameraExposureCalculator: React.FC<CameraExposureCalculatorProps> = ({ onB
           </aside>
 
           {/* RIGHT: RESULT — sits directly centered on preview surface without nested card box */}
-          <div className="flex-1 flex flex-col items-center justify-center p-6 md:p-10 lg:overflow-y-auto no-scrollbar min-w-0 relative" style={glassPreviewStyle(isDark)}>
-              {embedded && (
-                <button
-                  type="button"
-                  onClick={handleReset}
-                  style={glassButtonStyle(isDark)}
-                  className={`hidden lg:flex absolute top-5 right-5 items-center gap-1.5 px-3 py-1.5 rounded-[9px] text-xs font-medium ${theme.textMain} transition-colors`}
-                  title="重置所有参数"
-                >
-                  <RotateCcw size={13} strokeWidth={1.75} />
-                  <span>重置</span>
-                </button>
-              )}
-
+          <div className="flex-1 flex flex-col items-center justify-center px-4 pt-6 pb-24 md:p-10 lg:pb-10 lg:overflow-y-auto no-scrollbar min-w-0 relative" style={glassPreviewStyle(isDark)}>
               <section className="w-full max-w-lg flex flex-col gap-7">
-                 {/* Mode Tabs */}
-                 <div className="flex justify-center">
-                    <LiquidSegmented
-                      value={mode}
-                      onChange={setMode}
-                      isDark={isDark}
-                      fullWidth={false}
-                      options={[
-                        { value: 'shutter', label: '求快门', icon: <Timer size={13} /> },
-                        { value: 'aperture', label: '求光圈', icon: <Aperture size={13} /> },
-                        { value: 'iso', label: '求ISO', icon: <Gauge size={13} /> },
-                      ]}
-                    />
+                 {/* Mode Tabs + Reset Button in same row */}
+                 <div className="flex items-center justify-between lg:justify-center gap-2 w-full">
+                    <div className="flex-1 min-w-0 lg:flex-none">
+                      <LiquidSegmented
+                        value={mode}
+                        onChange={setMode}
+                        isDark={isDark}
+                        fullWidth={true}
+                        className="lg:inline-flex lg:w-auto"
+                        options={[
+                          { value: 'shutter', label: '求快门', icon: <Timer size={13} /> },
+                          { value: 'aperture', label: '求光圈', icon: <Aperture size={13} /> },
+                          { value: 'iso', label: '求ISO', icon: <Gauge size={13} /> },
+                        ]}
+                      />
+                    </div>
+                    {embedded && (
+                      <button
+                        type="button"
+                        onClick={handleReset}
+                        style={glassButtonStyle(isDark)}
+                        className={`h-9 w-9 sm:w-auto sm:px-3 rounded-[10px] shrink-0 flex items-center justify-center gap-1.5 text-xs font-medium whitespace-nowrap ${theme.textMain} transition-colors`}
+                        title="重置所有参数"
+                        aria-label="重置所有参数"
+                      >
+                        <RotateCcw size={14} strokeWidth={1.85} />
+                        <span className="hidden sm:inline">重置</span>
+                      </button>
+                    )}
                  </div>
 
                  {/* Target Inputs */}

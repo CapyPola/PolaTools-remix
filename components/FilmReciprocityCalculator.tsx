@@ -341,8 +341,9 @@ const FilmReciprocityCalculator: React.FC<FilmReciprocityCalculatorProps> = ({ o
         .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
       `}</style>
 
-      {/* HEADER */}
-      <header className={`relative z-20 h-16 flex items-center justify-between px-3 md:px-8 shrink-0 ${embedded ? 'lg:hidden' : ''}`} 
+      {/* HEADER (standalone only) */}
+      {!embedded && (
+      <header className="relative z-20 h-16 flex items-center justify-between px-3 md:px-8 shrink-0" 
         style={glassHeaderStyle(isDark)}>
           <div className="flex items-center gap-2 md:gap-4">
               <button 
@@ -359,12 +360,13 @@ const FilmReciprocityCalculator: React.FC<FilmReciprocityCalculatorProps> = ({ o
               </h1>
           </div>
       </header>
+      )}
 
       {/* MAIN CONTENT */}
-      <main className="flex-1 overflow-y-auto lg:overflow-hidden flex flex-col lg:flex-row gap-6 p-4 md:p-6 lg:p-0 lg:gap-0 relative w-full">
+      <main className="flex-1 overflow-y-auto no-scrollbar lg:overflow-hidden flex flex-col lg:flex-row gap-0 p-0 relative w-full">
         
         {/* LEFT: SETTINGS & INPUT — single unified frosted surface, zero nested card boxes */}
-        <aside className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col shrink-0 lg:overflow-y-auto no-scrollbar lg:border-r ${theme.border}`} style={panelStyle}>
+        <aside className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col shrink-0 lg:overflow-y-auto no-scrollbar border-b lg:border-b-0 lg:border-r ${theme.border} rounded-none`} style={panelStyle}>
             
             <div className={`p-5 md:p-6 flex flex-col gap-5 ${theme.textMain}`}>
                 
@@ -510,10 +512,10 @@ const FilmReciprocityCalculator: React.FC<FilmReciprocityCalculatorProps> = ({ o
         </aside>
 
         {/* RIGHT: RESULT & TIMER */}
-        <div className="flex-1 flex flex-col gap-6 lg:gap-0 lg:overflow-y-auto custom-scrollbar" style={glassPreviewStyle(isDark)}>
+        <div className="flex-1 flex flex-col gap-0 lg:overflow-y-auto custom-scrollbar pb-20 lg:pb-0 rounded-none" style={glassPreviewStyle(isDark)}>
             
             {/* RESULT CARD */}
-            <div className={`flex-1 rounded-3xl lg:rounded-none overflow-hidden flex flex-col relative transition-all duration-300 ${calculatedTime ? '' : 'opacity-80'}`}>
+            <div className={`flex-1 rounded-none overflow-hidden flex flex-col relative transition-all duration-300 ${calculatedTime ? '' : 'opacity-80'}`}>
                 
                 <div className={`absolute top-0 right-0 p-6 opacity-10 pointer-events-none`}>
                     <Calculator size={120} />

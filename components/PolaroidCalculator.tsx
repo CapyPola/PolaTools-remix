@@ -16,7 +16,6 @@ interface DecodedInfo {
   shutterType: string;
   productionDate: string; // YYYY-MM-DD
   details: string[];
-  is690Numeric?: boolean;
 }
 
 const PolaroidCalculator: React.FC<PolaroidCalculatorProps> = ({ onBack, isDark, embedded = false }) => {
@@ -55,7 +54,7 @@ const PolaroidCalculator: React.FC<PolaroidCalculatorProps> = ({ onBack, isDark,
           return;
         }
 
-        // Normalization for Standard/680
+        // Normalization for SX-70 / SX-70 Sonor / SLR680
         let normalizedSn = sn;
         if (sn.length === 10) {
           normalizedSn = '0' + sn;
@@ -72,37 +71,9 @@ const PolaroidCalculator: React.FC<PolaroidCalculatorProps> = ({ onBack, isDark,
         if (isStandardFormat) {
             parseStandardOr680(normalizedSn);
         } else {
-            // Try parsing as SLR 690 Numeric Format
-            if (/^\d{3}/.test(normalizedSn)) {
-                parse690Numeric(normalizedSn);
-            } else {
-                setError('无法识别的序列号格式。请检查输入。');
-            }
+            setError('无法识别的序列号格式。仅支持 SX-70、SX-70 Sonor、SLR680 序列号。');
         }
     }, 100);
-  };
-
-  const parse690Numeric = (sn: string) => {
-      const monthStr = sn.substring(0, 2);
-      const yearDigit = sn.substring(2, 3);
-      
-      const month = parseInt(monthStr, 10);
-      const yearVal = parseInt(yearDigit, 10);
-
-      if (isNaN(month) || isNaN(yearVal) || month < 1 || month > 12) {
-          setError('SLR 690 格式解析失败：无效的月份');
-          return;
-      }
-
-      const year = 1990 + yearVal; 
-
-      setResult({
-          modelType: 'SLR 690',
-          shutterType: 'SLR 690 系统',
-          productionDate: `${year}年 ${month}月 · 具体日期未知`,
-          details: ['按补充算法计算：前两位为月份，第三位为年份'],
-          is690Numeric: true
-      });
   };
 
   const parseStandardOr680 = (sn: string) => {
@@ -113,11 +84,10 @@ const PolaroidCalculator: React.FC<PolaroidCalculatorProps> = ({ onBack, isDark,
       const c9 = sn.charAt(9);
       const c10 = sn.charAt(10);
 
-      // 1. Parse Type
+      // 1. Parse Type (SX-70 / SX-70 Sonor / SLR680)
       let typeDesc = '';
       let shutterDesc = '';
       let is680 = false;
-      let is690Standard = false;
 
       switch(c0) {
           case '0': shutterDesc = '混合快门'; break;
@@ -127,28 +97,23 @@ const PolaroidCalculator: React.FC<PolaroidCalculatorProps> = ({ onBack, isDark,
           case '4': shutterDesc = 'Alpha 2 电路与混合对焦轮'; break;
           case '5': shutterDesc = 'Alpha 2 电路与 Alpha K 型对焦轮'; break;
           case '6': shutterDesc = 'Alpha 2 电路与电镀塑料机身'; break;
-          case '7': 
-          case '8': 
-              shutterDesc = 'SLR 680 系统'; 
-              typeDesc = 'SLR 680';
+          case '7':
+          case '8':
+              shutterDesc = 'SLR680 系统';
+              typeDesc = 'SLR680';
               is680 = true;
-              break;
-          case '9': 
-              shutterDesc = 'SLR 690 系统'; 
-              typeDesc = 'SLR 690';
-              is690Standard = true;
               break;
           default: shutterDesc = '未知快门类型';
       }
 
-      // 2. Parse Model (c3) - Only for non-680/690
-      if (!is680 && !is690Standard) {
+      // 2. Parse Model (c3) - Only for SX-70 / SX-70 Sonor
+      if (!is680) {
           switch(c3) {
-              case '0': typeDesc = 'Original'; break;
-              case '1': typeDesc = 'Original 或 Alpha 1'; break;
-              case '2': typeDesc = 'Alpha SE、Alpha 2 或 Model 2'; break;
-              case '3': typeDesc = 'Model 3'; break;
-              case '4': typeDesc = '声纳对焦机型'; break;
+              case '0': typeDesc = 'SX-70 Original'; break;
+              case '1': typeDesc = 'SX-70 Original 或 Alpha 1'; break;
+              case '2': typeDesc = 'SX-70 Alpha SE、Alpha 2 或 Model 2'; break;
+              case '3': typeDesc = 'SX-70 Model 3'; break;
+              case '4': typeDesc = 'SX-70 Sonor（声纳对焦机型）'; break;
               default: typeDesc = `未知机型 ${c3}`;
           }
       }
@@ -174,8 +139,6 @@ const PolaroidCalculator: React.FC<PolaroidCalculatorProps> = ({ onBack, isDark,
 
       if (is680) {
           year = 1980 + c2Num;
-      } else if (is690Standard) {
-          year = 1990 + c2Num; 
       } else {
           if (c2Num >= 2 && c2Num <= 9) {
               year = 1970 + c2Num;
@@ -216,7 +179,7 @@ const PolaroidCalculator: React.FC<PolaroidCalculatorProps> = ({ onBack, isDark,
               `第一位 [${c0}]: ${shutterDesc}`,
               `第二位 [${c1}]: ${month}月`,
               `第三位 [${c2}]: ${year}年`,
-              `第四位 [${c3}]: ${is680 || is690Standard ? 'N/A' : `机型代码 ${c3}`}`,
+              `第四位 [${c3}]: ${is680 ? 'N/A' : `机型代码 ${c3}`}`,
               `末两位 [${c9}${c10}]: 计算得出 ${day}日`
           ]
       });
@@ -234,8 +197,9 @@ const PolaroidCalculator: React.FC<PolaroidCalculatorProps> = ({ onBack, isDark,
         }
       `}</style>
 
-      {/* HEADER */}
-      <header className={`relative z-20 h-16 flex items-center justify-between px-3 md:px-8 shrink-0 ${embedded ? 'lg:hidden' : ''}`} 
+      {/* HEADER (standalone only) */}
+      {!embedded && (
+      <header className="relative z-20 h-16 flex items-center justify-between px-3 md:px-8 shrink-0" 
         style={glassHeaderStyle(isDark)}>
           <div className="flex items-center gap-2 md:gap-4">
               <button 
@@ -252,9 +216,10 @@ const PolaroidCalculator: React.FC<PolaroidCalculatorProps> = ({ onBack, isDark,
               </h1>
           </div>
       </header>
+      )}
 
       {/* MAIN CONTENT */}
-      <main className="flex-1 overflow-y-auto px-4 md:px-10 py-8 md:py-12 custom-scrollbar relative" style={glassPreviewStyle(isDark)}>
+      <main className="flex-1 overflow-y-auto px-4 md:px-10 pt-6 pb-24 md:py-12 mobile-no-scrollbar custom-scrollbar relative" style={glassPreviewStyle(isDark)}>
         <div className="max-w-2xl mx-auto space-y-8 animate-in fade-in duration-300">
             
             {/* INPUT SECTION — sits directly on module background (no extra nested card box) */}
@@ -291,7 +256,7 @@ const PolaroidCalculator: React.FC<PolaroidCalculatorProps> = ({ onBack, isDark,
                    </div>
                    
                   <p className={`text-xs ${theme.textSecondary}`}>
-                     支持 SX-70、Sonar、SLR 680/690，支持 10 位或 11 位序列号。
+                     支持 SX-70、SX-70 Sonor、SLR680 查询，支持 10 位或 11 位序列号。
                   </p>
                </div>
 
@@ -339,10 +304,7 @@ const PolaroidCalculator: React.FC<PolaroidCalculatorProps> = ({ onBack, isDark,
                      
                      <div className={`mt-4 p-3.5 rounded-[10px] ${theme.bgItem} text-xs ${theme.textSecondary} leading-relaxed`}>
                          <p className="font-bold mb-1">小知识</p>
-                         {result.is690Numeric 
-                           ? "SLR 690 的数字序列号格式采用特殊算法：前两位代表月份，第三位代表 1990 至 1999 年份。"
-                           : "序列号的第一位决定了快门与电路类型，第二、三位决定生产年月，最后两位通过专用换算公式得出具体日期。"
-                         }
+                         序列号的第一位决定了快门与电路类型，第二、三位决定生产年月，最后两位通过专用换算公式得出具体日期（支持 SX-70、SX-70 Sonor 及 SLR680）。
                      </div>
                   </div>
                </div>

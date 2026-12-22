@@ -1,8 +1,6 @@
 import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-  Wrench,
-  Globe,
   Search,
   X,
   Sun,
@@ -10,14 +8,12 @@ import {
   ExternalLink,
   PanelLeftClose,
   PanelLeftOpen,
-  ArrowRight,
   Home,
   Loader2,
 } from 'lucide-react';
 import Background from './components/Background';
 import AsciiTitleCanvas from './components/AsciiTitleCanvas';
-import GlassCard from './components/GlassCard';
-import BlogCard from './components/BlogCard';
+import MobileNavDock from './components/MobileNavDock';
 import { TOOLS_LIST, EXTERNAL_LINKS_LIST, PROFILE_CONFIG } from './constants';
 
 const toolLoaders = {
@@ -59,7 +55,6 @@ const FilmReciprocityCalculator = lazy(toolLoaders['8']);
 const CameraExposureCalculator = lazy(toolLoaders['10']);
 import { ToolItem } from './types';
 import {
-  glassHomeCardStyle,
   glassSidebarStyle,
   glassInputStyle,
   glassButtonStyle,
@@ -67,18 +62,12 @@ import {
 } from './utils/glassTheme';
 import { useCachedState } from './utils/toolCache';
 
-type HomeTab = 'tools' | 'links';
-
 const App: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
-  const [activeTab, setActiveTab] = useCachedState<HomeTab>('shell:activeTab', 'tools');
   const [activeToolId, setActiveToolId] = useState<string | null>(null);
   // Keep visited tools mounted in memory so switching tools never loses uploads/edits
   const [mountedToolIds, setMountedToolIds] = useState<string[]>([]);
   const [sidebarCollapsed, setSidebarCollapsed] = useCachedState<boolean>('shell:sidebarCollapsed', false);
-  const [isDesktop, setIsDesktop] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true
-  );
 
   const [isDark, setIsDark] = useState(() => {
     if (typeof window !== 'undefined' && window.matchMedia) {
@@ -92,14 +81,6 @@ const App: React.FC = () => {
     const handleChange = (e: MediaQueryListEvent) => setIsDark(e.matches);
     mediaQuery.addEventListener('change', handleChange);
     return () => mediaQuery.removeEventListener('change', handleChange);
-  }, []);
-
-  useEffect(() => {
-    const mq = window.matchMedia('(min-width: 1024px)');
-    const handleResize = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
-    setIsDesktop(mq.matches);
-    mq.addEventListener('change', handleResize);
-    return () => mq.removeEventListener('change', handleResize);
   }, []);
 
   const normalizedQuery = searchTerm.trim().toLowerCase();
@@ -116,11 +97,6 @@ const App: React.FC = () => {
 
   const filteredTools = TOOLS_LIST.filter(matchesQuery);
   const filteredLinks = EXTERNAL_LINKS_LIST.filter(matchesQuery);
-
-  const currentItems = activeTab === 'tools' ? filteredTools : filteredLinks;
-  const otherTab: HomeTab = activeTab === 'tools' ? 'links' : 'tools';
-  const otherTabLabel = otherTab === 'tools' ? '站内小工具' : '外部链接';
-  const otherTabCount = otherTab === 'tools' ? filteredTools.length : filteredLinks.length;
 
   const toggleTheme = () => setIsDark(prev => !prev);
 
@@ -170,11 +146,6 @@ const App: React.FC = () => {
     </Suspense>
   );
 
-  const tabs: { id: HomeTab; label: string; count: number; icon: React.ComponentType<{ size?: number; strokeWidth?: number; className?: string }> }[] = [
-    { id: 'tools', label: '站内小工具', count: filteredTools.length, icon: Wrench },
-    { id: 'links', label: '外部链接', count: filteredLinks.length, icon: Globe },
-  ];
-
   // Flat VinylCard-matched sidebar palette
   const sbTextPrimary = isDark ? 'text-white' : 'text-[#141416]';
   const sbTextSecondary = isDark ? 'text-white/75' : 'text-[#3a3a40]';
@@ -184,22 +155,20 @@ const App: React.FC = () => {
   const sbActiveIcon = isDark ? 'text-[#3b9eff]' : 'text-[#0071e3]';
 
   return (
-    <div className={`min-h-screen lg:h-screen lg:overflow-hidden relative font-sans select-none transition-colors duration-500 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>
+    <div className={`min-h-screen lg:h-screen lg:overflow-hidden lg:flex relative font-sans select-none transition-colors duration-500 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>
       <Background isDark={isDark} />
 
       {/* ===================================================================== */}
-      {/* DESKTOP (lg+): Seamless VinylCard Edge-to-Edge Sidebar + Workspace    */}
+      {/* DESKTOP LEFT SIDEBAR (lg+)                                            */}
       {/* ===================================================================== */}
-      <div className="hidden lg:flex h-screen w-full relative z-10 overflow-hidden gap-0 p-0">
-        {/* LEFT SIDEBAR */}
-        <aside
-          style={{
-            ...glassSidebarStyle(isDark),
-            width: sidebarCollapsed ? 64 : 228,
-            transition: 'width 300ms cubic-bezier(0.22, 1, 0.36, 1)',
-          }}
-          className="h-full shrink-0 flex flex-col overflow-hidden relative z-30"
-        >
+      <aside
+        style={{
+          ...glassSidebarStyle(isDark),
+          width: sidebarCollapsed ? 64 : 228,
+          transition: 'width 300ms cubic-bezier(0.22, 1, 0.36, 1)',
+        }}
+        className="hidden lg:flex h-full shrink-0 flex-col overflow-hidden relative z-30"
+      >
           {/* Brand Header + Flat Collapse Toggle */}
           <div className={`h-14 flex items-center shrink-0 px-3 whitespace-nowrap ${sidebarCollapsed ? 'justify-center' : 'justify-between'}`}>
             {!sidebarCollapsed && (
@@ -406,170 +375,79 @@ const App: React.FC = () => {
               {isDark ? <Sun size={15} strokeWidth={1.75} /> : <Moon size={15} strokeWidth={1.75} />}
             </button>
           </div>
-        </aside>
-
-        {/* RIGHT WORKSPACE PANE (seamless edge-to-edge, zero rounding, zero outer gap) */}
-        <div className="flex-1 min-w-0 h-full relative overflow-hidden">
-          {/* Welcome / Home State */}
-          <div
-            className={`absolute inset-0 flex flex-col items-center justify-center p-10 ${
-              activeToolId === null ? 'tool-page-enter pointer-events-auto' : 'hidden pointer-events-none'
-            }`}
-          >
-            <div className="text-center w-full max-w-3xl space-y-2">
-              <AsciiTitleCanvas
-                text={PROFILE_CONFIG.name}
-                active={isDesktop && activeToolId === null}
-                isDark={isDark}
-              />
-              <p className="text-sm font-medium text-white/80 drop-shadow-sm max-w-md mx-auto">
-                从左侧栏选择工具开始使用，切换功能会自动保留当前操作状态。
-              </p>
-            </div>
-            <div className="absolute bottom-6 inset-x-0 text-center text-[11px] font-light tracking-wide text-white/55 drop-shadow-sm">
-              <span>© {new Date().getFullYear()} CapyPola · {PROFILE_CONFIG.name}. All rights reserved.</span>
-              <span className="mx-2 opacity-50">·</span>
-              <span>v2.0.1</span>
-            </div>
-          </div>
-
-          {/* Mounted Keep-Alive Tool Containers */}
-          {isDesktop && mountedToolIds.map(id => (
-            <div
-              key={id}
-              className={
-                activeToolId === id
-                  ? 'w-full h-full relative z-10 tool-page-enter'
-                  : 'hidden'
-              }
-            >
-              {renderToolById(id)}
-            </div>
-          ))}
-        </div>
-      </div>
+      </aside>
 
       {/* ===================================================================== */}
-      {/* MOBILE (< lg): Responsive home + full-screen cached tools             */}
+      {/* UNIFIED WORKSPACE & HOME VIEW (Desktop lg+ & Mobile < lg)             */}
+      {/* Single React mount tree preserves state on resize and keeps root      */}
+      {/* stacking open so fullscreen tool modals overlay the left sidebar.     */}
       {/* ===================================================================== */}
-      <div className="lg:hidden min-h-screen relative z-10">
-        <AnimatePresence mode="wait">
-          {activeToolId === null ? (
-            <motion.main
-              key="mobile-home"
-              initial={{ opacity: 0, x: -16 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -16 }}
-              transition={{ duration: 0.2 }}
-              className="container mx-auto px-4 py-12 max-w-7xl relative z-10"
+      <div
+        className={
+          activeToolId === null
+            ? 'w-full min-h-screen lg:min-h-0 lg:flex-1 lg:min-w-0 lg:h-full relative overflow-y-auto no-scrollbar'
+            : 'fixed inset-0 lg:static lg:flex-1 lg:min-w-0 lg:h-full overflow-hidden'
+        }
+      >
+        {/* Shared Desktop & Mobile Welcome / Home View with smooth return transition */}
+        <AnimatePresence initial={false}>
+          {activeToolId === null && (
+            <motion.div
+              key="shared-home-view"
+              initial={{ opacity: 0, y: 12, scale: 0.985 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -8, scale: 0.99 }}
+              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+              className="relative flex flex-col items-center justify-center min-h-screen lg:min-h-0 lg:h-full px-6 pt-10 pb-24 lg:p-10"
             >
-              <div className="relative text-center mb-12 space-y-4">
-                <h1
-                  className="text-5xl font-normal tracking-wide drop-shadow-lg text-white"
-                  style={{ fontFamily: '"Special Elite", "Courier Prime", "American Typewriter", "Courier New", monospace' }}
-                >
-                  {PROFILE_CONFIG.name}
-                </h1>
-              </div>
-
-              <div className="mb-6">
-                <BlogCard
-                  url={PROFILE_CONFIG.mainBlogUrl}
-                  searchTerm={searchTerm}
-                  setSearchTerm={setSearchTerm}
+              <div className="text-center w-full max-w-3xl space-y-2.5">
+                <AsciiTitleCanvas
+                  text={PROFILE_CONFIG.name}
+                  active={activeToolId === null}
                   isDark={isDark}
-                  toggleTheme={toggleTheme}
                 />
-              </div>
-
-              <div className="flex justify-center mb-6">
-                <div
-                  role="tablist"
-                  aria-label="内容分页"
-                  style={glassHomeCardStyle(isDark)}
-                  className="inline-flex items-center p-1 rounded-[14px]"
-                >
-                  {tabs.map(tab => {
-                    const Icon = tab.icon;
-                    const isActive = activeTab === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={isActive}
-                        onClick={() => setActiveTab(tab.id)}
-                        className={`relative flex items-center gap-2 px-4 py-2 rounded-[10px] text-sm font-medium transition-colors ${
-                          isActive ? 'text-white bg-white/15' : 'text-white/65 hover:text-white'
-                        }`}
-                      >
-                        <Icon size={15} strokeWidth={1.75} className="shrink-0" />
-                        <span className="whitespace-nowrap">{tab.label}</span>
-                        <span className="text-xs tabular-nums opacity-70">{tab.count}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {currentItems.length > 0 ? (
-                  currentItems.map(tool => (
-                    <GlassCard
-                      key={tool.id}
-                      tool={tool}
-                      isDark={isDark}
-                      onNavigate={handleNavigate}
-                      onPrefetch={preloadToolById}
-                    />
-                  ))
-                ) : (
-                  <div
-                    style={glassHomeCardStyle(isDark)}
-                    className="col-span-full text-center py-20 px-6 rounded-[20px] text-white"
-                  >
-                    <p className="text-base font-light drop-shadow-md">
-                      {activeTab === 'tools' ? '未找到相关站内工具' : '未找到相关外部链接'}
-                    </p>
-                    {normalizedQuery && otherTabCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab(otherTab)}
-                        className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white/15 border border-white/20 text-sm font-medium text-white"
-                      >
-                        <span>在「{otherTabLabel}」中找到 {otherTabCount} 个结果</span>
-                        <ArrowRight size={14} />
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              <footer className="mt-16 text-center text-[11px] font-light tracking-wide text-white/55 pb-8">
-                <p>
-                  © {new Date().getFullYear()} CapyPola · {PROFILE_CONFIG.name}. All rights reserved.
-                  <span className="mx-2 opacity-50">·</span>
-                  <span>v2.0.1</span>
+                <p className="text-xs sm:text-sm font-medium text-white/80 drop-shadow-sm max-w-md mx-auto leading-relaxed">
+                  <span className="hidden lg:inline">从左侧栏选择工具开始使用，切换功能会自动保留当前操作状态。</span>
+                  <span className="lg:hidden">点击右下角「工具」按钮选择功能，切换时会自动保留当前操作状态。</span>
                 </p>
-              </footer>
-            </motion.main>
-          ) : null}
+              </div>
+              <div className="absolute bottom-24 lg:bottom-6 inset-x-0 text-center text-[11px] font-light tracking-wide text-white/55 drop-shadow-sm">
+                <span>© {new Date().getFullYear()} CapyPola · {PROFILE_CONFIG.name}. All rights reserved.</span>
+                <span className="mx-2 opacity-50">·</span>
+                <span>v2.0.1</span>
+              </div>
+            </motion.div>
+          )}
         </AnimatePresence>
 
-        {/* Keep-alive tool overlay on mobile */}
-        {!isDesktop && activeToolId !== null && (
-          <div className="fixed inset-0 z-50 bg-transparent">
-            {mountedToolIds.map(id => (
-              <div
-                key={`m-${id}`}
-                className={activeToolId === id ? 'w-full h-full tool-page-enter' : 'hidden'}
-              >
-                {renderToolById(id)}
-              </div>
-            ))}
+        {/* Single Persistent Keep-Alive Tool Containers across all viewport sizes */}
+        {mountedToolIds.map(id => (
+          <div
+            key={id}
+            className={
+              activeToolId === id
+                ? 'w-full h-full tool-page-enter'
+                : 'hidden'
+            }
+          >
+            {renderToolById(id)}
           </div>
-        )}
+        ))}
       </div>
+
+      {/* ===================================================================== */}
+      {/* MOBILE AUTO-HIDING BOTTOM BAR + FLUID DROPLET + RIGHT TOOL DRAWER     */}
+      {/* ===================================================================== */}
+      <MobileNavDock
+        isDark={isDark}
+        toggleTheme={toggleTheme}
+        activeToolId={activeToolId}
+        onSelectTool={handleNavigate}
+        onBackHome={handleBack}
+        onPrefetchTool={preloadToolById}
+        searchTerm={searchTerm}
+        setSearchTerm={setSearchTerm}
+      />
     </div>
   );
 };
