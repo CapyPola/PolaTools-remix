@@ -67,6 +67,9 @@ import {
   glassHeaderStyle,
   glassDropdownStyle,
   glassModalStyle,
+  glassFullscreenBackdropStyle,
+  FULLSCREEN_CLOSE_BTN_CLASS,
+  fullscreenContentAnimClass,
   flatInputClass,
   flatSurfaceClass,
   flatSliderClass,
@@ -78,6 +81,7 @@ import {
 import { LiquidSegmented, LiquidChipGrid } from './LiquidSegmented';
 import { GlassSelect } from './GlassSelect';
 import { GlassColorPicker } from './GlassColorPicker';
+import { GlassSwitch } from './GlassSwitch';
 import { CollapsibleSection } from './CollapsibleSection';
 import { useCachedState } from '../utils/toolCache';
 import {
@@ -2209,7 +2213,6 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
     btnBg: flatSecondaryBtnClass(isDark),
     primaryBtnBg: flatPrimaryBtnClass(isDark),
     activeTab: isDark ? 'bg-[#f4f4f5] text-[#141416]' : 'bg-[#141416] text-white',
-    checkboxCls: isDark ? 'accent-white' : 'accent-[#141416]',
   };
 
   const uiPanelStyle = glassPanelStyle(isDark);
@@ -6055,16 +6058,17 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
       {previewSrc && (
         <div
           data-mobile-ignore-scroll="true"
-          className={`fixed inset-0 z-[100] flex items-center justify-center bg-black/90 backdrop-blur-md p-4 transition-all duration-300 ease-out ${isPreviewVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+          style={glassFullscreenBackdropStyle(isDark)}
+          className={`fixed inset-0 z-[100] flex items-center justify-center p-4 transition-opacity duration-300 ease-out ${isPreviewVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
           onClick={handleClosePreview}
         >
-          <button onClick={handleClosePreview} className="absolute top-4 right-4 p-3 rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors z-10 backdrop-blur-md">
+          <button onClick={handleClosePreview} className={FULLSCREEN_CLOSE_BTN_CLASS(isDark)} aria-label="关闭全屏预览">
             <X size={24} />
           </button>
           <img
             src={previewSrc}
             alt="Calendar Preview"
-            className={`max-w-full max-h-full object-contain shadow-2xl rounded-sm transition-all duration-300 ease-out ${isPreviewVisible ? 'scale-100 opacity-100' : 'scale-75 opacity-0'}`}
+            className={`max-w-full max-h-full object-contain shadow-2xl rounded-sm ${fullscreenContentAnimClass(isPreviewVisible)}`}
             onClick={(e) => e.stopPropagation()}
           />
         </div>
@@ -6559,19 +6563,19 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                   />
 
                   <div className="space-y-2.5">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-xs opacity-75">
                         {calendarMode === 'daily' ? '日期设置' : activeCardIsCover ? '封面年份' : '年月设置'}
                       </span>
-                      <label className="flex items-center gap-1.5 text-[11px] opacity-75 cursor-pointer">
-                        <input
-                          type="checkbox"
+                      <div className="flex items-center gap-2 text-[11px] opacity-80 shrink-0">
+                        <span>{calendarMode === 'daily' ? '批量递增日期' : '批量递增月份'}</span>
+                        <GlassSwitch
                           checked={autoIncrementDate}
-                          onChange={(e) => setAutoIncrementDate(e.target.checked)}
-                          className={`rounded ${theme.checkboxCls}`}
+                          onChange={setAutoIncrementDate}
+                          isDark={isDark}
+                          ariaLabel={calendarMode === 'daily' ? '批量递增日期' : '批量递增月份'}
                         />
-                        {calendarMode === 'daily' ? '批量递增日期' : '批量递增月份'}
-                      </label>
+                      </div>
                     </div>
 
                     {calendarMode === 'daily' ? (
@@ -6663,15 +6667,15 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                     )}
                   </div>
 
-                  <label className="flex items-center justify-between py-0.5 cursor-pointer text-xs">
+                  <div className="flex items-center justify-between py-0.5 text-xs">
                     <span>显示日历排版</span>
-                    <input
-                      type="checkbox"
+                    <GlassSwitch
                       checked={style.showCalendar !== false}
-                      onChange={(e) => updateBaseStyle('showCalendar', e.target.checked)}
-                      className={`rounded ${theme.checkboxCls}`}
+                      onChange={(next) => updateBaseStyle('showCalendar', next)}
+                      isDark={isDark}
+                      ariaLabel="显示日历排版"
                     />
-                  </label>
+                  </div>
                 </CollapsibleSection>
 
                 {calendarMode === 'monthly' && (
@@ -6694,46 +6698,46 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       月历共 12 个月，第 13 张将自动放在开头作为封面（正/背面最多各传 13 张）。
                     </p>
 
-                    <div className="grid grid-cols-2 gap-y-2 gap-x-2 text-[11px]">
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={style.coverShowText !== false}
-                          onChange={(e) => updateBaseStyle('coverShowText', e.target.checked)}
-                          className={`rounded ${theme.checkboxCls}`}
-                        />
+                    <div className="grid grid-cols-2 gap-y-2.5 gap-x-4 text-[11px]">
+                      <div className="flex items-center justify-between gap-2">
                         <span>显示封面文字</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
+                        <GlassSwitch
+                          checked={style.coverShowText !== false}
+                          onChange={(next) => updateBaseStyle('coverShowText', next)}
+                          isDark={isDark}
+                          ariaLabel="显示封面文字"
+                        />
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={style.coverShowText === false ? 'opacity-45' : ''}>显示年份</span>
+                        <GlassSwitch
                           disabled={style.coverShowText === false}
                           checked={style.coverShowYear !== false}
-                          onChange={(e) => updateBaseStyle('coverShowYear', e.target.checked)}
-                          className={`rounded ${theme.checkboxCls}`}
+                          onChange={(next) => updateBaseStyle('coverShowYear', next)}
+                          isDark={isDark}
+                          ariaLabel="显示年份"
                         />
-                        <span>显示年份</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={style.coverShowText === false ? 'opacity-45' : ''}>显示月份</span>
+                        <GlassSwitch
                           disabled={style.coverShowText === false}
                           checked={Boolean(style.coverShowMonth)}
-                          onChange={(e) => updateBaseStyle('coverShowMonth', e.target.checked)}
-                          className={`rounded ${theme.checkboxCls}`}
+                          onChange={(next) => updateBaseStyle('coverShowMonth', next)}
+                          isDark={isDark}
+                          ariaLabel="显示月份"
                         />
-                        <span>显示月份</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={style.coverShowText === false ? 'opacity-45' : ''}>显示自定义文本</span>
+                        <GlassSwitch
                           disabled={style.coverShowText === false}
                           checked={style.coverShowCustomText !== false}
-                          onChange={(e) => updateBaseStyle('coverShowCustomText', e.target.checked)}
-                          className={`rounded ${theme.checkboxCls}`}
+                          onChange={(next) => updateBaseStyle('coverShowCustomText', next)}
+                          isDark={isDark}
+                          ariaLabel="显示自定义文本"
                         />
-                        <span>显示自定义文本</span>
-                      </label>
+                      </div>
                     </div>
 
                     <div className={`space-y-2.5 ${style.coverShowText === false ? 'opacity-45 pointer-events-none' : ''}`}>
@@ -7036,24 +7040,22 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                   contentClassName="pt-3 space-y-4"
                 >
                   <div className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-3">
-                      <label className="flex items-center gap-2 text-[11px] font-medium cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(style.markHolidays)}
-                          onChange={(e) => updateBaseStyle('markHolidays', e.target.checked)}
-                          className={`rounded ${theme.checkboxCls}`}
-                        />
-                        <span>节假日及特殊日期圈选</span>
-                      </label>
-                      <div className="flex items-center gap-2 text-[11px] shrink-0">
-                        <span className="opacity-70">标记专色</span>
-                        <GlassColorPicker
-                          value={style.markColor || style.accentColor}
-                          onChange={(c) => updateBaseStyle('markColor', c)}
-                          isDark={isDark}
-                        />
-                      </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium">节假日及特殊日期圈选</span>
+                      <GlassSwitch
+                        checked={Boolean(style.markHolidays)}
+                        onChange={(next) => updateBaseStyle('markHolidays', next)}
+                        isDark={isDark}
+                        ariaLabel="节假日及特殊日期圈选"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="opacity-70">标记专色</span>
+                      <GlassColorPicker
+                        value={style.markColor || style.accentColor}
+                        onChange={(c) => updateBaseStyle('markColor', c)}
+                        isDark={isDark}
+                      />
                     </div>
 
                     <LiquidSegmented
@@ -7075,62 +7077,62 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                   </div>
 
                   <div className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-3">
-                      <label className="flex items-center gap-2 text-[11px] font-medium cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(style.showHolidayLabels)}
-                          onChange={(e) => updateBaseStyle('showHolidayLabels', e.target.checked)}
-                          className={`rounded ${theme.checkboxCls}`}
-                        />
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-[11px] font-medium">
+                      <div className="flex items-center justify-between gap-2">
                         <span>显示节假日备注</span>
-                      </label>
-                      <label className="flex items-center gap-2 text-[11px] font-medium cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(style.showLunarDates)}
-                          onChange={(e) => updateBaseStyle('showLunarDates', e.target.checked)}
-                          className={`rounded ${theme.checkboxCls}`}
+                        <GlassSwitch
+                          checked={Boolean(style.showHolidayLabels)}
+                          onChange={(next) => updateBaseStyle('showHolidayLabels', next)}
+                          isDark={isDark}
+                          ariaLabel="显示节假日备注"
                         />
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
                         <span>显示农历日期</span>
-                      </label>
+                        <GlassSwitch
+                          checked={Boolean(style.showLunarDates)}
+                          onChange={(next) => updateBaseStyle('showLunarDates', next)}
+                          isDark={isDark}
+                          ariaLabel="显示农历日期"
+                        />
+                      </div>
                     </div>
 
                     <div
-                      className={`flex flex-wrap items-center gap-x-4 gap-y-2 transition-opacity ${
+                      className={`grid grid-cols-2 gap-x-4 gap-y-2 transition-opacity ${
                         style.showHolidayLabels ? '' : 'opacity-40 pointer-events-none select-none'
                       }`}
                     >
-                      <label className="flex items-center gap-1.5 text-[10px] cursor-pointer">
-                        <input
-                          type="checkbox"
+                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                        <span>法定节假日</span>
+                        <GlassSwitch
                           disabled={!style.showHolidayLabels}
                           checked={style.holidayIncludeStatutory !== false}
-                          onChange={(e) => updateBaseStyle('holidayIncludeStatutory', e.target.checked)}
-                          className={`rounded ${theme.checkboxCls}`}
+                          onChange={(next) => updateBaseStyle('holidayIncludeStatutory', next)}
+                          isDark={isDark}
+                          ariaLabel="法定节假日"
                         />
-                        <span>法定节假日</span>
-                      </label>
-                      <label className="flex items-center gap-1.5 text-[10px] cursor-pointer">
-                        <input
-                          type="checkbox"
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                        <span>传统节日</span>
+                        <GlassSwitch
                           disabled={!style.showHolidayLabels}
                           checked={style.holidayIncludeTraditional !== false}
-                          onChange={(e) => updateBaseStyle('holidayIncludeTraditional', e.target.checked)}
-                          className={`rounded ${theme.checkboxCls}`}
+                          onChange={(next) => updateBaseStyle('holidayIncludeTraditional', next)}
+                          isDark={isDark}
+                          ariaLabel="传统节日"
                         />
-                        <span>传统节日</span>
-                      </label>
-                      <label className="flex items-center gap-1.5 text-[10px] cursor-pointer">
-                        <input
-                          type="checkbox"
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                        <span>国际/纪念日</span>
+                        <GlassSwitch
                           disabled={!style.showHolidayLabels}
                           checked={style.holidayIncludeInternational !== false}
-                          onChange={(e) => updateBaseStyle('holidayIncludeInternational', e.target.checked)}
-                          className={`rounded ${theme.checkboxCls}`}
+                          onChange={(next) => updateBaseStyle('holidayIncludeInternational', next)}
+                          isDark={isDark}
+                          ariaLabel="国际/纪念日"
                         />
-                        <span>国际/纪念日</span>
-                      </label>
+                      </div>
                     </div>
                     <p className="text-[10px] opacity-55 leading-relaxed">
                       点击预览区中的节日文字可单独不显示；同时开启农历时，节日会自动覆盖当天农历。
@@ -7195,17 +7197,17 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       <Wand2 size={10} /> 随图智能取色
                     </button>
                   </div>
-                  <div className="space-y-1">
-                    <label className="flex items-center gap-2 text-[11px] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(style.autoContrastOverlap)}
-                        onChange={(e) => updateBaseStyle('autoContrastOverlap', e.target.checked)}
-                        className={`rounded ${theme.checkboxCls}`}
-                      />
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
                       <span>重叠部分自动避色</span>
-                    </label>
-                    <p className="text-[10px] opacity-55 pl-5 leading-relaxed">
+                      <GlassSwitch
+                        checked={Boolean(style.autoContrastOverlap)}
+                        onChange={(next) => updateBaseStyle('autoContrastOverlap', next)}
+                        isDark={isDark}
+                        ariaLabel="重叠部分自动避色"
+                      />
+                    </div>
+                    <p className="text-[10px] opacity-55 leading-relaxed">
                       实时检测文字与底图重叠处，仅在颜色相近区域自动切换清晰对比色。
                     </p>
                   </div>
@@ -7281,31 +7283,51 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                     className={`w-full h-9 px-3 rounded-[10px] text-xs ${theme.bgInput}`}
                   />
 
-                  <div className="grid grid-cols-2 gap-y-2.5 gap-x-2 text-[11px]">
+                  <div className="grid grid-cols-2 gap-y-2.5 gap-x-4 text-[11px]">
                     {!(calendarMode === 'daily' && style.dailyPreset === 'center_inline') && !activeCardIsCover && (
-                      <label className="flex items-center gap-2 py-0.5 cursor-pointer">
-                        <input type="checkbox" checked={style.showYear} onChange={(e) => updateBaseStyle('showYear', e.target.checked)} className={`rounded ${theme.checkboxCls}`} />
+                      <div className="flex items-center justify-between gap-2 py-0.5">
                         <span>显示年份</span>
-                      </label>
+                        <GlassSwitch
+                          checked={style.showYear}
+                          onChange={(next) => updateBaseStyle('showYear', next)}
+                          isDark={isDark}
+                          ariaLabel="显示年份"
+                        />
+                      </div>
                     )}
                     {calendarMode === 'monthly' && (
                       <>
                         {!activeCardIsCover && (
                           <>
-                            <label className="flex items-center gap-2 py-0.5 cursor-pointer">
-                              <input type="checkbox" checked={style.showWeekdays} onChange={(e) => updateBaseStyle('showWeekdays', e.target.checked)} className={`rounded ${theme.checkboxCls}`} />
+                            <div className="flex items-center justify-between gap-2 py-0.5">
                               <span>显示星期</span>
-                            </label>
-                            <label className="flex items-center gap-2 py-0.5 cursor-pointer">
-                              <input type="checkbox" checked={style.highlightWeekend} onChange={(e) => updateBaseStyle('highlightWeekend', e.target.checked)} className={`rounded ${theme.checkboxCls}`} />
+                              <GlassSwitch
+                                checked={style.showWeekdays}
+                                onChange={(next) => updateBaseStyle('showWeekdays', next)}
+                                isDark={isDark}
+                                ariaLabel="显示星期"
+                              />
+                            </div>
+                            <div className="flex items-center justify-between gap-2 py-0.5">
                               <span>高亮周末</span>
-                            </label>
+                              <GlassSwitch
+                                checked={style.highlightWeekend}
+                                onChange={(next) => updateBaseStyle('highlightWeekend', next)}
+                                isDark={isDark}
+                                ariaLabel="高亮周末"
+                              />
+                            </div>
                           </>
                         )}
-                        <label className="flex items-center gap-2 py-0.5 cursor-pointer">
-                          <input type="checkbox" checked={style.showDivider} onChange={(e) => updateBaseStyle('showDivider', e.target.checked)} className={`rounded ${theme.checkboxCls}`} />
+                        <div className="flex items-center justify-between gap-2 py-0.5">
                           <span>显示分割线</span>
-                        </label>
+                          <GlassSwitch
+                            checked={style.showDivider}
+                            onChange={(next) => updateBaseStyle('showDivider', next)}
+                            isDark={isDark}
+                            ariaLabel="显示分割线"
+                          />
+                        </div>
                       </>
                     )}
                   </div>
@@ -7635,13 +7657,18 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                     <input type="range" min="0" max="60" step="1" value={style.photoBorder} onChange={(e) => updateSideStyle('photoBorder', parseInt(e.target.value))} className={sliderClass} />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="flex items-center gap-2 text-[11px] cursor-pointer">
-                      <input type="checkbox" checked={style.polaroidBottom} onChange={(e) => updateSideStyle('polaroidBottom', e.target.checked)} className={`rounded ${theme.checkboxCls}`} />
-                      拍立得宽底边
-                    </label>
-                    <div className="flex items-center gap-2 text-[11px]">
-                      <span>边框色</span>
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span>拍立得宽底边</span>
+                      <GlassSwitch
+                        checked={style.polaroidBottom}
+                        onChange={(next) => updateSideStyle('polaroidBottom', next)}
+                        isDark={isDark}
+                        ariaLabel="拍立得宽底边"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="opacity-70">边框色</span>
                       <GlassColorPicker
                         value={style.photoBorderColor}
                         onChange={(val) => updateSideStyle('photoBorderColor', val)}
@@ -8084,27 +8111,27 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                       />
                     </div>
 
-                    <div className="flex items-center justify-between gap-3 text-[11px]">
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-[11px]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span>显示原卡片</span>
+                        <GlassSwitch
                           disabled={!asciiCard.enabled}
                           checked={asciiCard.showSource}
-                          onChange={(e) => updateAsciiCard('showSource', e.target.checked)}
-                          className={`rounded ${theme.checkboxCls}`}
+                          onChange={(next) => updateAsciiCard('showSource', next)}
+                          isDark={isDark}
+                          ariaLabel="显示原卡片"
                         />
-                        <span>显示原卡片</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span>反转明暗映射</span>
+                        <GlassSwitch
                           disabled={!asciiCard.enabled}
                           checked={asciiCard.invert}
-                          onChange={(e) => updateAsciiCard('invert', e.target.checked)}
-                          className={`rounded ${theme.checkboxCls}`}
+                          onChange={(next) => updateAsciiCard('invert', next)}
+                          isDark={isDark}
+                          ariaLabel="反转明暗映射"
                         />
-                        <span>反转明暗映射</span>
-                      </label>
+                      </div>
                     </div>
 
                     <div className="pt-1 space-y-4">
@@ -8224,16 +8251,16 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                             className={sliderClass}
                           />
                         </div>
-                        <label className="flex items-center gap-2 text-[11px] cursor-pointer">
-                          <input
-                            type="checkbox"
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span>故障块反相</span>
+                          <GlassSwitch
                             disabled={!asciiCard.enabled || asciiCard.glitchAmount <= 0}
                             checked={asciiCard.glitchInvert}
-                            onChange={(e) => updateAsciiCard('glitchInvert', e.target.checked)}
-                            className={`rounded ${theme.checkboxCls}`}
+                            onChange={(next) => updateAsciiCard('glitchInvert', next)}
+                            isDark={isDark}
+                            ariaLabel="故障块反相"
                           />
-                          <span>故障块反相</span>
-                        </label>
+                        </div>
                       </div>
 
                       <div>
@@ -8435,15 +8462,17 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           />
 
           {/* Action Bar + Drag Target Switcher above Preview */}
-          <div className="relative flex w-full items-center justify-between px-2 pt-2 pb-1 lg:px-5 lg:pt-4 lg:pb-2 gap-1.5 lg:gap-3 shrink-0 z-30">
+          <div className="relative flex w-full items-center justify-between px-1.5 sm:px-3 lg:px-5 pt-2 pb-1 lg:pt-4 lg:pb-2 gap-1 sm:gap-2 lg:gap-3 shrink-0 z-30 overflow-x-auto no-scrollbar">
             <div className="flex items-center gap-1 lg:gap-2 shrink-0">
-              <div className="hidden lg:block shrink-0">
+              <div className="shrink-0">
                 <LiquidSegmented
                   value={dragTarget}
                   onChange={setDragTarget}
                   isDark={isDark}
                   fullWidth={false}
                   size="xs"
+                  heightClass="h-8"
+                  optionPadClass="px-[3px] min-[380px]:px-1 min-[420px]:px-1.5 sm:px-2 text-[10px] sm:text-[11px]"
                   options={[
                     { value: 'auto', label: '智能拖动' },
                     { value: 'photo', label: '调整图片' },
@@ -8451,12 +8480,12 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                   ]}
                 />
               </div>
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
                 <button
                   type="button"
                   onClick={handleUndo}
                   disabled={!canUndo}
-                  className={`h-8 w-8 sm:w-auto sm:px-2 lg:px-2.5 rounded-[8px] font-medium text-xs inline-flex items-center justify-center gap-1 leading-none whitespace-nowrap disabled:opacity-35 disabled:pointer-events-none ${theme.btnBg}`}
+                  className={`h-8 w-[26px] min-[400px]:w-7 sm:w-auto sm:px-2 lg:px-2.5 rounded-[8px] font-medium text-xs inline-flex items-center justify-center gap-1 leading-none whitespace-nowrap disabled:opacity-35 disabled:pointer-events-none ${theme.btnBg}`}
                   title="撤销 (Ctrl/Cmd+Z)"
                   aria-label="撤销"
                 >
@@ -8467,7 +8496,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                   type="button"
                   onClick={handleRedo}
                   disabled={!canRedo}
-                  className={`h-8 w-8 sm:w-auto sm:px-2 lg:px-2.5 rounded-[8px] font-medium text-xs inline-flex items-center justify-center gap-1 leading-none whitespace-nowrap disabled:opacity-35 disabled:pointer-events-none ${theme.btnBg}`}
+                  className={`h-8 w-[26px] min-[400px]:w-7 sm:w-auto sm:px-2 lg:px-2.5 rounded-[8px] font-medium text-xs inline-flex items-center justify-center gap-1 leading-none whitespace-nowrap disabled:opacity-35 disabled:pointer-events-none ${theme.btnBg}`}
                   title="重做 (Ctrl/Cmd+Shift+Z)"
                   aria-label="重做"
                 >
@@ -8478,18 +8507,18 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
             </div>
 
             {embedded && (
-              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+              <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => { setVaultTab(calendarMode); setIsVaultOpen(true); }}
-                  className={`h-8 px-2 sm:px-2.5 lg:px-3 rounded-[8px] font-medium text-xs inline-flex items-center gap-1 sm:gap-1.5 leading-none whitespace-nowrap ${theme.btnBg}`}
+                  className={`h-8 px-1.5 sm:px-2.5 lg:px-3 rounded-[8px] font-medium text-xs inline-flex items-center gap-0.5 sm:gap-1.5 leading-none whitespace-nowrap ${theme.btnBg}`}
                   title="打开缓存仓库"
                   aria-label="打开缓存仓库"
                 >
                   <Archive size={13} />
                   <span className="hidden sm:inline">仓库</span>
                   {vaultItems.length > 0 && (
-                    <span className="h-4 min-w-[16px] px-1 text-[10px] font-semibold rounded bg-black/10 dark:bg-white/15 inline-flex items-center justify-center leading-none tabular-nums">
+                    <span className="h-3.5 sm:h-4 min-w-[14px] sm:min-w-[16px] px-0.5 sm:px-1 text-[9px] sm:text-[10px] font-semibold rounded bg-black/10 dark:bg-white/15 inline-flex items-center justify-center leading-none tabular-nums">
                       {vaultItems.length}
                     </span>
                   )}
@@ -8498,7 +8527,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                   type="button"
                   onClick={handleSaveCurrentToVault}
                   disabled={isProcessing}
-                  className={`h-8 w-8 sm:w-auto sm:px-2.5 lg:px-3 rounded-[8px] font-medium text-xs inline-flex items-center justify-center gap-1.5 leading-none whitespace-nowrap disabled:opacity-45 ${theme.btnBg}`}
+                  className={`h-8 w-[26px] min-[400px]:w-7 sm:w-auto sm:px-2.5 lg:px-3 rounded-[8px] font-medium text-xs inline-flex items-center justify-center gap-1.5 leading-none whitespace-nowrap disabled:opacity-45 ${theme.btnBg}`}
                   title="将当前卡片存入仓库"
                   aria-label="将当前卡片存入仓库"
                 >
@@ -8521,7 +8550,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                   type="button"
                   onClick={handleDownloadCurrent}
                   disabled={isProcessing}
-                  className={`h-8 w-8 sm:w-auto sm:px-2.5 lg:px-3 rounded-[8px] font-medium text-xs inline-flex items-center justify-center gap-1.5 leading-none whitespace-nowrap disabled:opacity-45 ${theme.btnBg}`}
+                  className={`h-8 w-[26px] min-[400px]:w-7 sm:w-auto sm:px-2.5 lg:px-3 rounded-[8px] font-medium text-xs inline-flex items-center justify-center gap-1.5 leading-none whitespace-nowrap disabled:opacity-45 ${theme.btnBg}`}
                   title="导出当前"
                   aria-label="导出当前"
                 >
@@ -8533,10 +8562,10 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                     type="button"
                     onClick={handleBatchExport}
                     disabled={isProcessing}
-                    className={`h-8 px-2 sm:px-3 lg:px-3.5 rounded-[8px] font-medium text-xs inline-flex items-center gap-1 leading-none whitespace-nowrap disabled:opacity-45 ${theme.primaryBtnBg}`}
+                    className={`h-8 px-1.5 sm:px-3 lg:px-3.5 rounded-[8px] font-medium text-[10px] sm:text-xs inline-flex items-center gap-0.5 sm:gap-1 leading-none whitespace-nowrap disabled:opacity-45 ${theme.primaryBtnBg}`}
                     title="批量导出 ZIP"
                   >
-                    {isProcessing ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+                    {isProcessing ? <Loader2 size={11} className="animate-spin" /> : <Download size={11} />}
                     <span>
                       {isProcessing && exportProgress ? exportProgress : `ZIP(${images.length})`}
                     </span>
@@ -8544,22 +8573,6 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                 )}
               </div>
             )}
-          </div>
-
-          {/* Mobile Drag Target Switcher */}
-          <div className="relative lg:hidden flex justify-center pb-1 shrink-0 z-20">
-            <LiquidSegmented
-              value={dragTarget}
-              onChange={setDragTarget}
-              isDark={isDark}
-              fullWidth={false}
-              size="xs"
-              options={[
-                { value: 'auto', label: '智能拖动' },
-                { value: 'photo', label: '调整图片' },
-                { value: 'calendar', label: calendarMode === 'daily' ? '调整日期' : '调整月历' },
-              ]}
-            />
           </div>
 
           <div className="flex-1 w-full min-h-0 relative z-10 flex items-center justify-center p-2 pt-0.5 lg:p-8 lg:pt-2">

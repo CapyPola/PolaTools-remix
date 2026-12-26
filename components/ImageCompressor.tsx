@@ -6,6 +6,9 @@ import {
   glassPanelStyle,
   glassPreviewStyle,
   glassModalStyle,
+  glassFullscreenBackdropStyle,
+  FULLSCREEN_CLOSE_BTN_CLASS,
+  fullscreenContentAnimClass,
   flatInputClass,
   flatSurfaceClass,
   flatSliderClass,
@@ -155,8 +158,9 @@ const FormatPromptModal: React.FC<{
 const ComparisonModal: React.FC<{ 
   originalUrl: string; 
   compressedBlob: Blob; 
-  onClose: () => void; 
-}> = ({ originalUrl, compressedBlob, onClose }) => {
+  onClose: () => void;
+  isDark: boolean;
+}> = ({ originalUrl, compressedBlob, onClose, isDark }) => {
   const [sliderPos, setSliderPos] = useState(50);
   const [compressedUrl, setCompressedUrl] = useState<string | null>(null);
   const [isClosing, setIsClosing] = useState(false);
@@ -224,31 +228,27 @@ const ComparisonModal: React.FC<{
 
   if (!compressedUrl) return null;
 
-  const animationClass = isClosing || !isVisible 
-    ? 'opacity-0 scale-95' 
-    : 'opacity-100 scale-100';
+  const shown = !isClosing && isVisible;
 
   return (
     <div 
-      className={`fixed inset-0 z-[100] flex items-center justify-center bg-black/90 backdrop-blur-md p-4 transition-all duration-300 ${isClosing || !isVisible ? 'opacity-0' : 'opacity-100'}`}
+      data-mobile-ignore-scroll="true"
+      style={glassFullscreenBackdropStyle(isDark)}
+      className={`fixed inset-0 z-[100] flex items-center justify-center p-4 transition-opacity duration-300 ease-out ${shown ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
       onClick={handleClose}
     >
+      <button 
+        onClick={handleClose}
+        className={FULLSCREEN_CLOSE_BTN_CLASS(isDark)}
+        aria-label="关闭全屏预览"
+      >
+        <X size={24} />
+      </button>
+
       <div 
-        className={`relative flex flex-col gap-4 w-full max-w-5xl h-full max-h-[90vh] transition-all duration-300 transform ${animationClass}`}
+        className={`relative flex flex-col gap-3 w-full max-w-5xl h-full max-h-[82vh] pt-12 sm:pt-14 ${fullscreenContentAnimClass(shown)}`}
         onClick={(e) => e.stopPropagation()}
       >
-        <button 
-          onClick={handleClose}
-          className="absolute top-0 right-0 z-50 p-2 bg-white/10 hover:bg-white/20 rounded-full text-white transition-colors backdrop-blur-sm"
-        >
-          <X size={24} />
-        </button>
-
-         <div className="flex justify-between text-white/80 font-medium px-2 shrink-0 pr-12">
-            <span>原图</span>
-            <span>压缩后</span>
-         </div>
-         
          <div 
             ref={containerRef}
             className="relative flex-1 w-full overflow-hidden rounded-xl border border-white/10 bg-[url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAMUlEQVQ4T2NkYGAQYcAP3uCTZhw1gGGYhAGBZIA/nYDCgBDAm9BGDWAAjyQc6GkKDADLnyDweK7sJWAAAAAASUVORK5CYII=')] bg-repeat shadow-2xl"
@@ -256,6 +256,12 @@ const ComparisonModal: React.FC<{
             onTouchStart={handleTouchStart}
             style={{ cursor: 'ew-resize', touchAction: 'none' }}
          >
+            <span className="absolute top-3 left-3 z-20 pointer-events-none px-2.5 py-1 rounded-[8px] text-[11px] font-medium backdrop-blur-md bg-black/50 text-white border border-white/15">
+              原图
+            </span>
+            <span className="absolute top-3 right-3 z-20 pointer-events-none px-2.5 py-1 rounded-[8px] text-[11px] font-medium backdrop-blur-md bg-black/50 text-white border border-white/15">
+              压缩后
+            </span>
             <img src={compressedUrl} alt="Compressed" className="absolute inset-0 w-full h-full object-contain select-none pointer-events-none" />
             <div className="absolute inset-0 w-full h-full overflow-hidden pointer-events-none" style={{ clipPath: `inset(0 calc(100% - ${sliderPos}%) 0 0)` }}>
               <img src={originalUrl} alt="Original" className="absolute inset-0 w-full h-full object-contain select-none max-w-none" />
@@ -266,7 +272,7 @@ const ComparisonModal: React.FC<{
                </div>
             </div>
          </div>
-         <div className="text-center text-white/50 text-sm shrink-0">
+         <div className={`text-center text-xs sm:text-sm shrink-0 ${isDark ? 'text-white/60' : 'text-[#141416]/65'}`}>
             拖动竖线对比效果，点击空白处关闭
          </div>
       </div>
@@ -528,7 +534,8 @@ const ImageCompressor: React.FC<ImageCompressorProps> = ({ onBack, isDark, embed
             <ComparisonModal 
               originalUrl={previewItem.previewUrl} 
               compressedBlob={previewItem.compressedBlob} 
-              onClose={() => setPreviewItem(null)} 
+              onClose={() => setPreviewItem(null)}
+              isDark={isDark}
             />
         )}
 

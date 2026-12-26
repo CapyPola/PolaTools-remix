@@ -11,6 +11,7 @@ import {
   UNIFIED_SETTINGS_WIDTH,
 } from '../utils/glassTheme';
 import { LiquidSegmented } from './LiquidSegmented';
+import { GlassSwitch } from './GlassSwitch';
 import { GlassColorPicker } from './GlassColorPicker';
 import { CollapsibleSection } from './CollapsibleSection';
 import { useCachedState } from '../utils/toolCache';
@@ -171,21 +172,12 @@ const CssGradientGenerator: React.FC<{ onBack: () => void; isDark: boolean; embe
                             <Zap size={13} className={isAnimated ? (isDark ? 'text-white' : 'text-[#141416]') : theme.textMuted} />
                             <span>动态呼吸</span>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => setIsAnimated(!isAnimated)}
-                            className={`w-10 h-5 rounded-full transition-colors flex items-center px-0.5 ${
-                              isAnimated
-                                ? isDark ? 'bg-[#f4f4f5]' : 'bg-[#141416]'
-                                : isDark ? 'bg-white/[0.14]' : 'bg-black/[0.12]'
-                            }`}
-                          >
-                            <div className={`w-4 h-4 rounded-full transition-transform ${
-                              isAnimated
-                                ? `translate-x-5 ${isDark ? 'bg-[#141416]' : 'bg-white'}`
-                                : 'translate-x-0 bg-white'
-                            }`} />
-                          </button>
+                          <GlassSwitch
+                            checked={isAnimated}
+                            onChange={setIsAnimated}
+                            isDark={isDark}
+                            ariaLabel="动态呼吸"
+                          />
                         </div>
 
                         {isAnimated && (

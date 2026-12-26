@@ -10,7 +10,10 @@ import {
   glassPanelStyle,
   glassPreviewStyle,
   glassHeaderStyle,
-  glassFloatingBarStyle,
+  GLASS_FLOATING_BTN_CLASS,
+  glassFullscreenBackdropStyle,
+  FULLSCREEN_CLOSE_BTN_CLASS,
+  fullscreenContentAnimClass,
   flatInputClass,
   flatSurfaceClass,
   flatSliderClass,
@@ -22,6 +25,7 @@ import {
 import { LiquidSegmented } from './LiquidSegmented';
 import { GlassSelect } from './GlassSelect';
 import { GlassColorPicker } from './GlassColorPicker';
+import { GlassSwitch } from './GlassSwitch';
 import { CollapsibleSection } from './CollapsibleSection';
 
 declare global {
@@ -1137,14 +1141,14 @@ const ImageWatermark: React.FC<ImageWatermarkProps> = ({ onBack, isDark, embedde
                                        <label className={`text-xs font-bold ${theme.textHighlight}`}>
                                           平铺模式
                                        </label>
-                                       <input 
-                                          type="checkbox" 
-                                          checked={activeLayer.isTiled} 
-                                          onChange={(e) => {
-                                              updateLayer(activeLayer.id, { isTiled: e.target.checked });
-                                              saveLayersToImage();
-                                          }}
-                                          className={`w-4 h-4 rounded cursor-pointer relative z-20 ${isDark ? 'accent-white' : 'accent-[#141416]'}`} 
+                                       <GlassSwitch
+                                         checked={activeLayer.isTiled}
+                                         onChange={(checked) => {
+                                           updateLayer(activeLayer.id, { isTiled: checked });
+                                           saveLayersToImage();
+                                         }}
+                                         isDark={isDark}
+                                         ariaLabel="平铺模式"
                                        />
                                     </div>
                                     
@@ -1165,55 +1169,60 @@ const ImageWatermark: React.FC<ImageWatermarkProps> = ({ onBack, isDark, embedde
          </aside>
  
          <main 
-            className="flex-1 flex flex-col order-1 lg:order-2 min-h-0 min-w-0 relative overflow-hidden"
-            style={glassPreviewStyle(isDark)}
+            className="flex-1 flex flex-col order-1 lg:order-2 min-h-0 min-w-0 relative isolate"
          >
-            {embedded && (
-              <div className="flex items-center justify-between px-3 py-2 lg:px-5 lg:py-3 gap-2 shrink-0 z-30">
-                <span className={`text-xs font-medium tracking-wide whitespace-nowrap ${theme.textMuted}`}>水印预览</span>
-                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={handleDownloadSingle}
-                    disabled={!activeImage}
-                    className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-[8px] whitespace-nowrap ${theme.btnBg} flex items-center gap-1.5 disabled:opacity-45`}
-                  >
-                    <Download size={13} /> <span>保存当前</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleBatchDownload}
-                    disabled={images.length === 0 || isProcessing}
-                    className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-[8px] whitespace-nowrap ${theme.primaryBtn} flex items-center gap-1.5 disabled:opacity-45`}
-                  >
-                    {isProcessing ? <Loader2 size={13} className="animate-spin" /> : <Layers size={13} />}
-                    <span>批量导出 ({images.length})</span>
-                  </button>
-                </div>
-              </div>
-            )}
-            <div className={`${embedded ? 'flex justify-center pb-1.5 shrink-0 lg:pb-0 lg:block lg:absolute lg:top-2.5 lg:left-1/2 lg:-translate-x-1/2' : 'absolute top-4 left-1/2 -translate-x-1/2'} z-30`}>
-              <div className="inline-flex items-center gap-1.5 rounded-[10px] p-1" style={glassFloatingBarStyle(isDark)}>
-                 <button onClick={() => setZoom(z => Math.max(0.1, z - 0.1))} className={`p-1.5 rounded-[7px] ${isDark ? 'hover:bg-white/10' : 'hover:bg-black/[0.08]'} transition-colors`}><ZoomOut size={13} /></button>
-                 <span className="text-xs font-mono w-11 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
-                 <button onClick={() => setZoom(z => Math.min(5, z + 0.1))} className={`p-1.5 rounded-[7px] ${isDark ? 'hover:bg-white/10' : 'hover:bg-black/[0.08]'} transition-colors`}><ZoomIn size={13} /></button>
-                 <div className={`w-px h-3 mx-0.5 ${isDark ? 'bg-white/15' : 'bg-black/15'}`}></div>
-                 <button onClick={resetView} className={`p-1.5 rounded-[7px] ${isDark ? 'hover:bg-white/10' : 'hover:bg-black/[0.08]'} transition-colors`} title="重置视图"><Maximize size={13} /></button>
-                 <div className={`w-px h-3 mx-0.5 ${isDark ? 'bg-white/15' : 'bg-black/15'}`}></div>
+            {/* Separate backdrop layer so floating buttons avoid nested Backdrop Root conflicts */}
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 pointer-events-none z-0 overflow-hidden"
+              style={glassPreviewStyle(isDark)}
+            />
+            <div className="pointer-events-none absolute top-0 inset-x-0 flex items-center justify-between px-2 py-2.5 sm:px-3 lg:px-5 lg:py-3.5 gap-1.5 z-30 bg-transparent border-0">
+              <div
+                className={`pointer-events-auto h-8 inline-flex items-center gap-0 sm:gap-0.5 rounded-[8px] px-1 shrink-0 ${GLASS_FLOATING_BTN_CLASS(isDark)}`}
+              >
+                 <button onClick={() => setZoom(z => Math.max(0.1, z - 0.1))} className={`w-6 h-6 rounded-[6px] inline-flex items-center justify-center ${isDark ? 'hover:bg-white/12' : 'hover:bg-black/[0.08]'} transition-colors`} title="缩小"><ZoomOut size={13} /></button>
+                 <span className="text-[11px] sm:text-xs font-mono w-8 sm:w-10 text-center tabular-nums select-none">{Math.round(zoom * 100)}%</span>
+                 <button onClick={() => setZoom(z => Math.min(5, z + 0.1))} className={`w-6 h-6 rounded-[6px] inline-flex items-center justify-center ${isDark ? 'hover:bg-white/12' : 'hover:bg-black/[0.08]'} transition-colors`} title="放大"><ZoomIn size={13} /></button>
+                 <div className={`w-px h-3.5 mx-0.5 ${isDark ? 'bg-white/15' : 'bg-black/15'}`}></div>
+                 <button onClick={resetView} className={`w-6 h-6 rounded-[6px] inline-flex items-center justify-center ${isDark ? 'hover:bg-white/12' : 'hover:bg-black/[0.08]'} transition-colors`} title="重置视图"><Maximize size={13} /></button>
+                 <div className={`w-px h-3.5 mx-0.5 ${isDark ? 'bg-white/15' : 'bg-black/15'}`}></div>
                  <button 
                     onClick={handleOpenPreview} 
                     disabled={!activeImage || isPreviewLoading} 
-                    className={`p-1.5 rounded-[7px] ${isDark ? 'hover:bg-white/10' : 'hover:bg-black/[0.08]'} transition-colors disabled:opacity-45`} 
+                    className={`w-6 h-6 rounded-[6px] inline-flex items-center justify-center ${isDark ? 'hover:bg-white/12' : 'hover:bg-black/[0.08]'} transition-colors disabled:opacity-40`} 
                     title="全屏预览"
                  >
                     {isPreviewLoading ? <Loader2 size={13} className="animate-spin" /> : <Eye size={13} />}
                  </button>
               </div>
+
+              {embedded && (
+                <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleDownloadSingle}
+                    disabled={!activeImage}
+                    className={`h-8 px-2 sm:px-3 text-[11px] sm:text-xs font-medium rounded-[8px] whitespace-nowrap inline-flex items-center gap-1 ${GLASS_FLOATING_BTN_CLASS(isDark)} ${theme.textMain}`}
+                  >
+                    <Download size={12} className="shrink-0" /> <span>保存当前</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBatchDownload}
+                    disabled={images.length === 0 || isProcessing}
+                    className={`h-8 px-2 sm:px-3 text-[11px] sm:text-xs font-medium rounded-[8px] whitespace-nowrap ${theme.primaryBtn} inline-flex items-center gap-1 disabled:opacity-45`}
+                  >
+                    {isProcessing ? <Loader2 size={12} className="animate-spin shrink-0" /> : <Layers size={12} className="shrink-0" />}
+                    <span>批量导出 ({images.length})</span>
+                  </button>
+                </div>
+              )}
             </div>
  
             <div 
               ref={containerRef}
-              className="flex-1 overflow-hidden relative flex items-center justify-center bg-transparent"
+              className="flex-1 overflow-hidden relative z-10 flex items-center justify-center bg-transparent"
               onWheel={handleWheel}
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
@@ -1255,39 +1264,28 @@ const ImageWatermark: React.FC<ImageWatermarkProps> = ({ onBack, isDark, embedde
 
        {previewUrl && (
             <div 
-                className={`fixed inset-0 z-[100] flex flex-col transition-all duration-300 ${isPreviewVisible ? 'opacity-100 scale-100' : 'opacity-0 scale-95'}`}
-                style={{
-                    backgroundColor: isDark ? 'rgba(18, 18, 22, 0.80)' : 'rgba(244, 244, 248, 0.84)',
-                    backdropFilter: 'blur(44px) saturate(195%)',
-                    WebkitBackdropFilter: 'blur(44px) saturate(195%)',
-                }}
+                data-mobile-ignore-scroll="true"
+                className={`fixed inset-0 z-[100] flex items-center justify-center p-4 transition-opacity duration-300 ease-out ${isPreviewVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+                style={glassFullscreenBackdropStyle(isDark)}
                 onClick={handleClosePreview}
             >
-                <div className="flex justify-between items-center p-4 shrink-0 z-20">
-                    <span className={`text-xs font-medium px-2 tracking-wider ${theme.textMain} opacity-70`}>最终效果预览</span>
-                    <button 
-                        onClick={(e) => { 
-                            e.stopPropagation(); 
-                            handleClosePreview();
-                        }}
-                        className={`p-2 rounded-full transition-colors border ${theme.border} ${theme.btnBg} ${theme.textMain}`}
-                    >
-                        <X size={24} />
-                    </button>
-                </div>
+                <button 
+                    onClick={(e) => { 
+                        e.stopPropagation(); 
+                        handleClosePreview();
+                    }}
+                    className={FULLSCREEN_CLOSE_BTN_CLASS(isDark)}
+                    aria-label="关闭全屏预览"
+                >
+                    <X size={24} />
+                </button>
 
-                <div className="flex-1 min-h-0 w-full flex items-center justify-center p-4 md:p-8 overflow-hidden">
-                    <img 
-                        src={previewUrl} 
-                        alt="Final Preview" 
-                        className="max-w-full max-h-full object-contain shadow-2xl drop-shadow-2xl rounded-xl transition-transform duration-300" 
-                        onClick={(e) => e.stopPropagation()} 
-                    />
-                </div>
-                
-                <div className={`p-4 text-center text-xs md:hidden shrink-0 pb-8 safe-area-bottom ${theme.textMuted}`}>
-                    点击任意空白处关闭
-                </div>
+                <img 
+                    src={previewUrl} 
+                    alt="Final Preview" 
+                    className={`max-w-full max-h-full object-contain shadow-2xl rounded-sm ${fullscreenContentAnimClass(isPreviewVisible)}`} 
+                    onClick={(e) => e.stopPropagation()} 
+                />
             </div>
         )}
      </div>

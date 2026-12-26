@@ -10,10 +10,12 @@ import {
   PanelLeftOpen,
   Home,
   Loader2,
+  Download,
 } from 'lucide-react';
 import Background from './components/Background';
 import AsciiTitleCanvas from './components/AsciiTitleCanvas';
 import MobileNavDock from './components/MobileNavDock';
+import PWAInstallModal from './components/PWAInstallModal';
 import { TOOLS_LIST, EXTERNAL_LINKS_LIST, PROFILE_CONFIG } from './constants';
 
 const toolLoaders = {
@@ -29,6 +31,8 @@ const toolLoaders = {
   '7': () => import('./components/ImageWatermark'),
   '8': () => import('./components/FilmReciprocityCalculator'),
   '10': () => import('./components/CameraExposureCalculator'),
+  '13': () => import('./components/AsciiArtist'),
+  '14': () => import('./components/HalftonePrinter'),
 } as const;
 
 const prefetchedToolIds = new Set<string>();
@@ -53,14 +57,19 @@ const CalendarEditor = lazy(toolLoaders['12']);
 const ImageWatermark = lazy(toolLoaders['7']);
 const FilmReciprocityCalculator = lazy(toolLoaders['8']);
 const CameraExposureCalculator = lazy(toolLoaders['10']);
+const AsciiArtist = lazy(toolLoaders['13']);
+const HalftonePrinter = lazy(toolLoaders['14']);
 import { ToolItem } from './types';
 import {
   glassSidebarStyle,
   glassInputStyle,
   glassButtonStyle,
   glassNavActiveStyle,
+  glassPreviewStyle,
+  GLASS_FLOATING_BTN_CLASS,
 } from './utils/glassTheme';
 import { useCachedState } from './utils/toolCache';
+import { usePWAInstall } from './utils/usePWAInstall';
 
 const App: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
@@ -82,6 +91,31 @@ const App: React.FC = () => {
     mediaQuery.addEventListener('change', handleChange);
     return () => mediaQuery.removeEventListener('change', handleChange);
   }, []);
+
+  const { isInstalled, environment, promptInstall } = usePWAInstall();
+  const [showInstallModal, setShowInstallModal] = useState(false);
+
+  useEffect(() => {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      const nextColor =
+        activeToolId !== null
+          ? isDark
+            ? '#16161a'
+            : '#f4f4f7'
+          : isDark
+            ? '#0f172a'
+            : '#1e293b';
+      meta.setAttribute('content', nextColor);
+    }
+  }, [isDark, activeToolId]);
+
+  const handleInstallClick = async () => {
+    const res = await promptInstall();
+    if (res === 'unavailable') {
+      setShowInstallModal(true);
+    }
+  };
 
   const normalizedQuery = searchTerm.trim().toLowerCase();
 
@@ -123,6 +157,8 @@ const App: React.FC = () => {
       case '7': return <ImageWatermark onBack={handleBack} isDark={isDark} embedded />;
       case '8': return <FilmReciprocityCalculator onBack={handleBack} isDark={isDark} embedded />;
       case '10': return <CameraExposureCalculator onBack={handleBack} isDark={isDark} embedded />;
+      case '13': return <AsciiArtist onBack={handleBack} isDark={isDark} embedded />;
+      case '14': return <HalftonePrinter onBack={handleBack} isDark={isDark} embedded />;
       default: return null;
     }
   };
@@ -167,7 +203,7 @@ const App: React.FC = () => {
           width: sidebarCollapsed ? 64 : 228,
           transition: 'width 300ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
-        className="hidden lg:flex h-full shrink-0 flex-col overflow-hidden relative z-30"
+        className="hidden lg:flex h-full shrink-0 flex-col overflow-hidden relative z-30 pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)]"
       >
           {/* Brand Header + Flat Collapse Toggle */}
           <div className={`h-14 flex items-center shrink-0 px-3 whitespace-nowrap ${sidebarCollapsed ? 'justify-center' : 'justify-between'}`}>
@@ -352,30 +388,62 @@ const App: React.FC = () => {
           </nav>
 
           {/* Flat Bottom Footer */}
-          <div className={`border-t ${sbDivider} px-3 py-2.5 shrink-0 flex items-center ${sidebarCollapsed ? 'flex-col gap-1.5' : 'justify-between gap-2'}`}>
+          <div className={`border-t ${sbDivider} px-3 py-2.5 shrink-0 flex items-center ${sidebarCollapsed ? 'flex-col gap-1.5' : 'justify-between gap-1.5'}`}>
             {!sidebarCollapsed && (
               <a
                 href={PROFILE_CONFIG.mainBlogUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className={`flex items-center gap-2 px-2 py-1.5 rounded-[8px] text-[12px] font-medium truncate transition-colors ${sbTextMuted} ${sbHoverBg}`}
+                className={`flex items-center gap-2 px-2 py-1.5 rounded-[8px] text-[12px] font-medium truncate transition-colors min-w-0 ${sbTextMuted} ${sbHoverBg}`}
                 title="访问主站博客"
               >
                 <Home size={14} strokeWidth={1.75} className="shrink-0" />
                 <span className="truncate">capypola.cn</span>
               </a>
             )}
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className={`w-8 h-8 rounded-[8px] flex items-center justify-center shrink-0 transition-colors ${sbTextSecondary} ${sbHoverBg} hover:${sbTextPrimary}`}
-              title={isDark ? '切换浅色模式' : '切换深色模式'}
-              aria-label={isDark ? '切换浅色模式' : '切换深色模式'}
-            >
-              {isDark ? <Sun size={15} strokeWidth={1.75} /> : <Moon size={15} strokeWidth={1.75} />}
-            </button>
+            <div className={`flex items-center ${sidebarCollapsed ? 'flex-col gap-1.5' : 'gap-1 shrink-0'}`}>
+              {!isInstalled && (
+                <button
+                  type="button"
+                  onClick={handleInstallClick}
+                  className={`h-8 rounded-[8px] flex items-center justify-center gap-1.5 shrink-0 transition-colors ${
+                    sidebarCollapsed ? 'w-8' : 'px-2 text-[11px] font-medium'
+                  } ${sbTextSecondary} ${sbHoverBg} hover:${sbTextPrimary}`}
+                  title="安装应用到桌面"
+                  aria-label="安装应用到桌面"
+                >
+                  <Download size={14} strokeWidth={1.85} />
+                  {!sidebarCollapsed && <span>安装</span>}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className={`w-8 h-8 rounded-[8px] flex items-center justify-center shrink-0 transition-colors ${sbTextSecondary} ${sbHoverBg} hover:${sbTextPrimary}`}
+                title={isDark ? '切换浅色模式' : '切换深色模式'}
+                aria-label={isDark ? '切换浅色模式' : '切换深色模式'}
+              >
+                {isDark ? <Sun size={15} strokeWidth={1.75} /> : <Moon size={15} strokeWidth={1.75} />}
+              </button>
+            </div>
           </div>
       </aside>
+
+      {/* Immersive Safe-Area Top Glass Extension for Notch & Dynamic Island */}
+      <div
+        aria-hidden="true"
+        className="lg:hidden fixed top-0 inset-x-0 z-[45] pointer-events-none"
+        style={{
+          height: 'env(safe-area-inset-top, 0px)',
+          ...(activeToolId !== null
+            ? glassPreviewStyle(isDark)
+            : {
+                backgroundColor: isDark ? 'rgba(15, 23, 42, 0.20)' : 'rgba(255, 255, 255, 0.12)',
+                backdropFilter: 'blur(20px) saturate(160%)',
+                WebkitBackdropFilter: 'blur(20px) saturate(160%)',
+              }),
+        }}
+      />
 
       {/* ===================================================================== */}
       {/* UNIFIED WORKSPACE & HOME VIEW (Desktop lg+ & Mobile < lg)             */}
@@ -398,9 +466,9 @@ const App: React.FC = () => {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -8, scale: 0.99 }}
               transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-              className="relative flex flex-col items-center justify-center min-h-screen lg:min-h-0 lg:h-full px-6 pt-10 pb-24 lg:p-10"
+              className="relative flex flex-col items-center justify-center min-h-screen lg:min-h-0 lg:h-full px-6 pt-[calc(2.5rem+env(safe-area-inset-top,0px))] pb-[calc(6rem+env(safe-area-inset-bottom,0px))] lg:p-10"
             >
-              <div className="text-center w-full max-w-3xl space-y-2.5">
+              <div className="text-center w-full max-w-3xl space-y-3">
                 <AsciiTitleCanvas
                   text={PROFILE_CONFIG.name}
                   active={activeToolId === null}
@@ -410,8 +478,22 @@ const App: React.FC = () => {
                   <span className="hidden lg:inline">从左侧栏选择工具开始使用，切换功能会自动保留当前操作状态。</span>
                   <span className="lg:hidden">点击右下角「工具」按钮选择功能，切换时会自动保留当前操作状态。</span>
                 </p>
+                {!isInstalled && (
+                  <div className="pt-2 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={handleInstallClick}
+                      className={`h-9 px-4 rounded-[10px] text-xs font-semibold inline-flex items-center gap-2 ${GLASS_FLOATING_BTN_CLASS(isDark)} ${
+                        isDark ? 'text-white' : 'text-[#141416]'
+                      }`}
+                    >
+                      <Download size={14} strokeWidth={2} />
+                      <span>安装应用到桌面</span>
+                    </button>
+                  </div>
+                )}
               </div>
-              <div className="absolute bottom-24 lg:bottom-6 inset-x-0 text-center text-[11px] font-light tracking-wide text-white/55 drop-shadow-sm">
+              <div className="absolute bottom-[calc(5.5rem+env(safe-area-inset-bottom,0px))] lg:bottom-6 inset-x-0 text-center text-[11px] font-light tracking-wide text-white/55 drop-shadow-sm">
                 <span>© {new Date().getFullYear()} CapyPola · {PROFILE_CONFIG.name}. All rights reserved.</span>
                 <span className="mx-2 opacity-50">·</span>
                 <span>v2.0.1</span>
@@ -426,7 +508,7 @@ const App: React.FC = () => {
             key={id}
             className={
               activeToolId === id
-                ? 'w-full h-full tool-page-enter'
+                ? 'w-full h-full pt-[env(safe-area-inset-top,0px)] lg:pt-0 tool-page-enter'
                 : 'hidden'
             }
           >
@@ -447,6 +529,15 @@ const App: React.FC = () => {
         onPrefetchTool={preloadToolById}
         searchTerm={searchTerm}
         setSearchTerm={setSearchTerm}
+        showInstallButton={!isInstalled}
+        onInstallClick={handleInstallClick}
+      />
+
+      <PWAInstallModal
+        open={showInstallModal}
+        onClose={() => setShowInstallModal(false)}
+        isDark={isDark}
+        environment={environment}
       />
     </div>
   );

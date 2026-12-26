@@ -16,6 +16,8 @@ interface LiquidSegmentedProps<T extends string | number | boolean> {
   fullWidth?: boolean;
   size?: 'xs' | 'sm' | 'md';
   stacked?: boolean;
+  heightClass?: string;
+  optionPadClass?: string;
   className?: string;
   style?: React.CSSProperties;
 }
@@ -34,6 +36,8 @@ export function LiquidSegmented<T extends string | number | boolean>({
   fullWidth = true,
   size = 'sm',
   stacked = false,
+  heightClass = 'h-9',
+  optionPadClass,
   className = '',
   style,
 }: LiquidSegmentedProps<T>) {
@@ -88,11 +92,16 @@ export function LiquidSegmented<T extends string | number | boolean>({
   }, [activeIndex, options.length]);
 
   const padCls =
-    size === 'xs'
+    optionPadClass ??
+    (size === 'xs'
       ? 'px-2 text-[11px]'
       : size === 'md'
         ? 'px-3.5 text-xs'
-        : 'px-3 text-xs';
+        : 'px-3 text-xs');
+
+  const isCompactHeight = heightClass.includes('h-8') || heightClass.includes('h-7');
+  const outerRadiusCls = isCompactHeight ? 'rounded-[8px]' : 'rounded-[10px]';
+  const innerRadiusCls = isCompactHeight ? 'rounded-[6px]' : 'rounded-[7px]';
 
   // Leading edge races ahead; trailing edge clings like viscous liquid then snaps cleanly
   const leadTransition = '260ms cubic-bezier(0.22, 1, 0.36, 1)';
@@ -106,7 +115,7 @@ export function LiquidSegmented<T extends string | number | boolean>({
     <div
       ref={containerRef}
       style={style}
-      className={`relative p-[3px] rounded-[10px] ${stacked ? 'p-1' : 'h-9 items-stretch'} ${fullWidth ? 'flex w-full' : 'inline-flex'} ${
+      className={`relative p-[3px] ${outerRadiusCls} ${stacked ? 'p-1' : `${heightClass} items-stretch`} ${fullWidth ? 'flex w-full' : 'inline-flex'} ${
         isDark ? 'bg-white/[0.07]' : 'bg-black/[0.055]'
       } ${className}`}
     >
@@ -124,7 +133,7 @@ export function LiquidSegmented<T extends string | number | boolean>({
         >
           <span
             key={pulseKey}
-            className={`block w-full h-full rounded-[7px] ${pulseKey > 0 ? 'liquid-pill-anim' : ''} ${
+            className={`block w-full h-full ${innerRadiusCls} ${pulseKey > 0 ? 'liquid-pill-anim' : ''} ${
               isDark ? 'bg-[#f4f4f5]' : 'bg-[#141416]'
             }`}
           />
@@ -140,7 +149,7 @@ export function LiquidSegmented<T extends string | number | boolean>({
             type="button"
             title={opt.title}
             onClick={() => onChange(opt.value)}
-            className={`relative z-10 ${fullWidth ? 'flex-1 min-w-0' : 'shrink-0'} ${padCls} rounded-[7px] font-medium whitespace-nowrap transition-colors duration-200 flex items-center justify-center ${
+            className={`relative z-10 ${fullWidth ? 'flex-1 min-w-0' : 'shrink-0'} ${padCls} ${innerRadiusCls} font-medium leading-none whitespace-nowrap transition-colors duration-200 flex items-center justify-center ${
               stacked ? 'flex-col gap-1 py-2' : 'gap-1.5'
             } ${
               isActive

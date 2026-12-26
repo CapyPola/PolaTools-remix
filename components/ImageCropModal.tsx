@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { X, Check, RotateCcw, Crop as CropIcon, Layers } from 'lucide-react';
 import { glassModalStyle, flatSecondaryBtnClass, flatPrimaryBtnClass } from '../utils/glassTheme';
+import { GlassSwitch } from './GlassSwitch';
 
 export interface NormalizedCropRect {
   x: number; // 0..1 relative to original image width
@@ -458,15 +459,15 @@ const ImageCropModal: React.FC<ImageCropModalProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <div className="flex items-center gap-3">
               {images.length > 1 && (
-                <label className="flex items-center gap-1.5 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
+                <div className="flex items-center gap-2 select-none">
+                  <GlassSwitch
                     checked={applyAllRatio}
-                    onChange={(e) => handleToggleBatch(e.target.checked)}
-                    className="w-3.5 h-3.5 rounded"
+                    onChange={(next) => handleToggleBatch(next)}
+                    isDark={isDark}
+                    ariaLabel={`同步应用比例至全部 ${images.length} 张`}
                   />
                   <span>同步应用比例至全部 {images.length} 张</span>
-                </label>
+                </div>
               )}
             </div>
 

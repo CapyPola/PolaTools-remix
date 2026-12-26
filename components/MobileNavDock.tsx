@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeft,
   ChevronUp,
+  Download,
   ExternalLink,
   Home,
   LayoutGrid,
@@ -28,6 +29,8 @@ interface MobileNavDockProps {
   onPrefetchTool: (id: string) => void;
   searchTerm: string;
   setSearchTerm: (v: string) => void;
+  showInstallButton?: boolean;
+  onInstallClick?: () => void;
 }
 
 const DOCK_TRANSITION = {
@@ -44,6 +47,8 @@ export const MobileNavDock: React.FC<MobileNavDockProps> = ({
   onPrefetchTool,
   searchTerm,
   setSearchTerm,
+  showInstallButton = false,
+  onInstallClick,
 }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -214,7 +219,7 @@ export const MobileNavDock: React.FC<MobileNavDockProps> = ({
             exit={{ opacity: 0, y: 14, scale: 0.96 }}
             transition={DOCK_TRANSITION}
             style={dockThemeStyle}
-            className="fixed bottom-3 left-3 right-3 z-40 h-[52px] px-2 flex items-center justify-between gap-2 box-border"
+            className="fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] left-3 right-3 z-40 h-[52px] px-2 flex items-center justify-between gap-2 box-border"
           >
             {/* Left: Back (when tool selected) + Current Tool Icon & Name or Brand */}
             <div className="flex items-center min-w-0 flex-1 overflow-hidden">
@@ -299,7 +304,7 @@ export const MobileNavDock: React.FC<MobileNavDockProps> = ({
             whileTap={{ scale: 0.9 }}
             transition={DOCK_TRANSITION}
             style={collapsedThemeStyle}
-            className={`fixed bottom-4 right-4 z-40 w-[46px] h-[46px] box-border ${textPrimary}`}
+            className={`fixed bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] right-4 z-40 w-[46px] h-[46px] box-border ${textPrimary}`}
             aria-label="展开底部工具栏"
             title="点击展开底栏"
           >
@@ -344,7 +349,7 @@ export const MobileNavDock: React.FC<MobileNavDockProps> = ({
               aria-label="工具列表侧边栏"
             >
               {/* Drawer Header */}
-              <div className={`h-14 px-4 flex items-center justify-between border-b ${dividerCls} shrink-0`}>
+              <div className={`pt-[env(safe-area-inset-top,0px)] h-[calc(3.5rem+env(safe-area-inset-top,0px))] px-4 flex items-center justify-between border-b ${dividerCls} shrink-0`}>
                 <button
                   type="button"
                   onClick={() => {
@@ -476,7 +481,7 @@ export const MobileNavDock: React.FC<MobileNavDockProps> = ({
               </nav>
 
               {/* Drawer Footer */}
-              <div className={`border-t ${dividerCls} px-3 py-2.5 shrink-0 flex items-center justify-between gap-2`}>
+              <div className={`border-t ${dividerCls} px-3 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom,0px))] shrink-0 flex items-center justify-between gap-2`}>
                 <a
                   href={PROFILE_CONFIG.mainBlogUrl}
                   target="_blank"
@@ -486,7 +491,21 @@ export const MobileNavDock: React.FC<MobileNavDockProps> = ({
                   <Home size={14} strokeWidth={1.75} />
                   <span>capypola.cn</span>
                 </a>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1">
+                  {showInstallButton && onInstallClick && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsDrawerOpen(false);
+                        onInstallClick();
+                      }}
+                      className={`px-2.5 h-8 rounded-[8px] text-xs font-medium inline-flex items-center gap-1 ${textSecondary} ${hoverBg}`}
+                      title="安装应用"
+                    >
+                      <Download size={13} strokeWidth={1.85} />
+                      <span>安装</span>
+                    </button>
+                  )}
                   {activeToolId !== null && (
                     <button
                       type="button"

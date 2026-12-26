@@ -2,7 +2,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { ArrowLeft, Upload, Trash2, Download, Crop, ZoomIn, ZoomOut, Check, X, Loader2, Layers, Plus, Maximize, Scan, Type, Sliders, ChevronDown, BoxSelect, Eye, Palette } from 'lucide-react';
 import { PolaroidIcon } from '../constants';
-import { glassPanelStyle, glassPreviewStyle, glassHeaderStyle, glassModalStyle, glassDropdownStyle, flatInputClass, flatSurfaceClass, flatSliderClass, flatPrimaryBtnClass, flatDividerClass, UNIFIED_SETTINGS_WIDTH } from '../utils/glassTheme';
+import { glassPanelStyle, glassPreviewStyle, glassHeaderStyle, glassModalStyle, glassDropdownStyle, glassFullscreenBackdropStyle, FULLSCREEN_CLOSE_BTN_CLASS, fullscreenContentAnimClass, flatInputClass, flatSurfaceClass, flatSliderClass, flatPrimaryBtnClass, flatDividerClass, UNIFIED_SETTINGS_WIDTH } from '../utils/glassTheme';
 import { LiquidSegmented, LiquidChipGrid } from './LiquidSegmented';
 import { GlassSelect } from './GlassSelect';
 import { GlassColorPicker } from './GlassColorPicker';
@@ -739,12 +739,15 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
        {/* FULL SCREEN PREVIEW MODAL */}
        {previewImageSrc && (
           <div 
-            className={`fixed inset-0 z-[100] flex items-center justify-center bg-black/90 backdrop-blur-md p-4 transition-opacity duration-300 ease-out ${isPreviewVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+            data-mobile-ignore-scroll="true"
+            style={glassFullscreenBackdropStyle(isDark)}
+            className={`fixed inset-0 z-[100] flex items-center justify-center p-4 transition-opacity duration-300 ease-out ${isPreviewVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
             onClick={closePreview}
           >
              <button 
                 onClick={closePreview}
-                className="absolute top-4 right-4 p-3 rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors z-10 backdrop-blur-md"
+                className={FULLSCREEN_CLOSE_BTN_CLASS(isDark)}
+                aria-label="关闭全屏预览"
              >
                 <X size={24} />
              </button>
@@ -752,7 +755,7 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
                 src={previewImageSrc} 
                 alt="Full Preview" 
                 onLoad={() => setIsPreviewVisible(true)}
-                className={`max-w-full max-h-full object-contain shadow-2xl rounded-sm transition-all duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${isPreviewVisible ? 'scale-100 opacity-100' : 'scale-75 opacity-0'}`}
+                className={`max-w-full max-h-full object-contain shadow-2xl rounded-sm ${fullscreenContentAnimClass(isPreviewVisible)}`}
                 onClick={(e) => e.stopPropagation()} 
              />
           </div>

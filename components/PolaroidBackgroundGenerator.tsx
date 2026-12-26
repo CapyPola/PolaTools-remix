@@ -1,7 +1,7 @@
 
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { ArrowLeft, Upload, Download, RefreshCw, Layout, Trash2, Image as ImageIcon, Palette, Crop, X, Maximize, Sliders, MousePointer2, RotateCw, Loader2 } from 'lucide-react';
-import { glassPanelStyle, glassPreviewStyle, glassHeaderStyle, glassModalStyle, glassFloatingBarStyle, flatInputClass, flatSurfaceClass, flatSliderClass, flatPrimaryBtnClass, flatDividerClass, UNIFIED_SETTINGS_WIDTH } from '../utils/glassTheme';
+import { glassPanelStyle, glassPreviewStyle, glassHeaderStyle, glassModalStyle, glassFloatingBarStyle, glassFullscreenBackdropStyle, FULLSCREEN_CLOSE_BTN_CLASS, fullscreenContentAnimClass, flatInputClass, flatSurfaceClass, flatSliderClass, flatPrimaryBtnClass, flatDividerClass, UNIFIED_SETTINGS_WIDTH } from '../utils/glassTheme';
 import { LiquidSegmented } from './LiquidSegmented';
 import { GlassColorPicker } from './GlassColorPicker';
 import { CollapsibleSection } from './CollapsibleSection';
@@ -1258,16 +1258,18 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
       {/* FULL SCREEN PREVIEW MODAL */}
       {previewSrc && (
           <div 
-            className={`fixed inset-0 z-[100] flex items-center justify-center bg-black/90 backdrop-blur-md p-4 transition-all duration-300 ease-out ${isPreviewVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+            data-mobile-ignore-scroll="true"
+            style={glassFullscreenBackdropStyle(isDark)}
+            className={`fixed inset-0 z-[100] flex items-center justify-center p-4 transition-opacity duration-300 ease-out ${isPreviewVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
             onClick={handleClosePreview}
           >
-             <button onClick={handleClosePreview} className="absolute top-4 right-4 p-3 rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors z-10 backdrop-blur-md">
+             <button onClick={handleClosePreview} className={FULLSCREEN_CLOSE_BTN_CLASS(isDark)} aria-label="关闭全屏预览">
                 <X size={24} />
              </button>
              <img 
                 src={previewSrc} 
                 alt="Preview" 
-                className={`max-w-full max-h-full object-contain shadow-2xl rounded-sm transition-all duration-300 ease-out ${isPreviewVisible ? 'scale-100 opacity-100' : 'scale-75 opacity-0'}`}
+                className={`max-w-full max-h-full object-contain shadow-2xl rounded-sm ${fullscreenContentAnimClass(isPreviewVisible)}`}
                 onClick={(e) => e.stopPropagation()} 
              />
           </div>

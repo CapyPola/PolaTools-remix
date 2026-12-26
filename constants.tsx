@@ -160,6 +160,22 @@ export const TOOLS_LIST: ToolItem[] = [
     url: '#',
     icon: Cpu,
     tags: ['Dev', 'Encoder']
+  },
+  {
+    id: '13',
+    title: 'ASCII艺术家',
+    description: '将图片转换为复古 ASCII 字符艺术作品，支持故障块、质感纹理与选区遮罩。',
+    url: '#',
+    icon: Terminal,
+    tags: ['ASCII', 'Art']
+  },
+  {
+    id: '14',
+    title: '网纹印刷效果器',
+    description: 'WebGL 孔版印刷（Risograph）网点模拟，支持潘通专色、叠印套准偏移与纸张质感。',
+    url: '#',
+    icon: Grip,
+    tags: ['Dots', 'Visual']
   }
 ];
 
@@ -198,24 +214,6 @@ export const EXTERNAL_LINKS_LIST: ToolItem[] = [
     url: 'https://gallery.capypola.cn/',
     icon: Image,
     tags: ['Photo', 'Gallery'],
-    isExternal: true
-  },
-  {
-    id: 'ext-ascii',
-    title: 'ASCII艺术家',
-    description: '将图片或文本转换为复古 ASCII 字符艺术作品。',
-    url: 'https://ascii.capypola.cn/',
-    icon: Terminal,
-    tags: ['ASCII', 'Art'],
-    isExternal: true
-  },
-  {
-    id: 'ext-dots',
-    title: '网纹印刷效果器',
-    description: '点阵风格视觉生成与互动页面，探索极简几何美学。',
-    url: 'https://dots.capypola.cn/',
-    icon: Grip,
-    tags: ['Dots', 'Visual'],
     isExternal: true
   }
 ];

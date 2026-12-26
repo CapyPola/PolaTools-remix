@@ -56,10 +56,10 @@ export const glassDropdownStyle = (isDark: boolean): CSSProperties => ({
 });
 
 export const glassModalStyle = (isDark: boolean): CSSProperties => ({
-  backgroundColor: isDark ? 'rgba(26, 26, 30, 0.88)' : 'rgba(255, 255, 255, 0.88)',
+  backgroundColor: isDark ? 'rgba(26, 26, 32, 0.74)' : 'rgba(252, 252, 254, 0.78)',
   backdropFilter: UNIFIED_BLUR,
   WebkitBackdropFilter: UNIFIED_BLUR,
-  border: `1px solid ${isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.08)'}`,
+  border: `1px solid ${isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.10)'}`,
   boxShadow: isDark
     ? '0 24px 60px -16px rgba(0, 0, 0, 0.65)'
     : '0 20px 52px -16px rgba(15, 23, 42, 0.18)',
@@ -72,6 +72,39 @@ export const glassFloatingBarStyle = (isDark: boolean): CSSProperties => ({
   border: 'none',
   boxShadow: 'none',
 });
+
+// Frosted glass button / toolbar capsule floating directly over transparent preview areas
+export const glassFloatingBtnStyle = (isDark: boolean): CSSProperties => ({
+  backgroundColor: isDark ? 'rgba(28, 28, 34, 0.50)' : 'rgba(255, 255, 255, 0.56)',
+  backdropFilter: 'blur(24px) saturate(190%)',
+  WebkitBackdropFilter: 'blur(24px) saturate(190%)',
+  border: `1px solid ${isDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(15, 23, 42, 0.10)'}`,
+  boxShadow: isDark
+    ? '0 4px 14px -4px rgba(0, 0, 0, 0.38)'
+    : '0 4px 14px -4px rgba(15, 23, 42, 0.10)',
+});
+
+export const GLASS_FLOATING_BTN_CLASS = (isDark: boolean) =>
+  isDark ? 'glass-floating-btn-dark' : 'glass-floating-btn';
+
+// Unified fullscreen preview backdrop & PolaroidFrameGenerator spring-pop animation
+export const glassFullscreenBackdropStyle = (isDark: boolean): CSSProperties => ({
+  backgroundColor: isDark ? 'rgba(12, 12, 16, 0.44)' : 'rgba(246, 246, 250, 0.48)',
+  backdropFilter: 'blur(24px) saturate(180%)',
+  WebkitBackdropFilter: 'blur(24px) saturate(180%)',
+});
+
+export const FULLSCREEN_CLOSE_BTN_CLASS = (isDark: boolean) =>
+  `absolute top-[calc(1rem+env(safe-area-inset-top,0px))] right-[calc(1rem+env(safe-area-inset-right,0px))] p-3 rounded-full transition-colors z-10 backdrop-blur-md border ${
+    isDark
+      ? 'bg-white/10 hover:bg-white/20 text-white border-white/12'
+      : 'bg-black/[0.06] hover:bg-black/[0.12] text-[#141416] border-black/[0.08]'
+  }`;
+
+export const fullscreenContentAnimClass = (visible: boolean) =>
+  `transition-all duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${
+    visible ? 'scale-100 opacity-100' : 'scale-75 opacity-0'
+  }`;
 
 export const glassToolbarStyle = (isDark: boolean): CSSProperties => ({
   backgroundColor: isDark ? 'rgba(22, 22, 26, 0.50)' : 'rgba(248, 248, 250, 0.54)',
