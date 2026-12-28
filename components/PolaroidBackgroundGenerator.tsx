@@ -1759,8 +1759,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
 
            {/* RIGHT PREVIEW (Visual Top on Mobile, Right on Desktop) */}
            <main 
-             className="flex-1 flex flex-col order-1 lg:order-2 min-h-0 min-w-0 relative rounded-none overflow-hidden transition-all items-center"
-             style={glassPreviewStyle(isDark)}
+             className="flex-1 flex flex-col order-1 lg:order-2 min-h-0 min-w-0 relative isolate rounded-none overflow-hidden transition-all items-center"
              onMouseMove={handleCanvasMouseMove}
              onMouseUp={handleCanvasMouseUp}
              onMouseLeave={handleCanvasMouseUp}
@@ -1769,6 +1768,11 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
              onTouchMove={handleTouchMove}
              onTouchEnd={handleTouchEnd}
            >
+               <div
+                 aria-hidden="true"
+                 className="absolute -top-14 bottom-0 inset-x-0 pointer-events-none z-0 overflow-hidden"
+                 style={glassPreviewStyle(isDark)}
+               />
                {/* Action Button */}
                {embedded && (
                  <div className="flex absolute top-[calc(0.75rem+env(safe-area-inset-top,0px))] right-3 lg:top-5 lg:right-5 z-30 pointer-events-none">
@@ -1785,7 +1789,9 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                )}
 
                {/* Content Area */}
-               <div className="flex-1 w-full h-full relative flex items-center justify-center px-2.5 pb-2.5 pt-[calc(0.625rem+env(safe-area-inset-top,0px))] sm:px-4 sm:pb-4 sm:pt-[calc(1rem+env(safe-area-inset-top,0px))] lg:p-12">
+               <div className={`flex-1 w-full h-full relative z-10 flex items-center justify-center px-2.5 pb-2.5 sm:px-4 sm:pb-4 lg:p-12 ${
+                 hasImages ? 'pt-[calc(3.25rem+env(safe-area-inset-top,0px))]' : 'pt-[calc(0.625rem+env(safe-area-inset-top,0px))]'
+               }`}>
                    {hasImages ? (
                        mode === 'wallpaper' ? (
                            <div className="w-full h-full flex items-center justify-center">

@@ -739,9 +739,15 @@ const ImageWatermark: React.FC<ImageWatermarkProps> = ({ onBack, isDark, embedde
   useEffect(() => {
     if (activeImage && containerRef.current && previewSize.w > 0) {
         const { width: cw, height: ch } = containerRef.current.getBoundingClientRect();
-        const scale = Math.min(cw / previewSize.w, ch / previewSize.h);
-        setZoom(scale * 0.9); 
-        setPan({ x: 0, y: 0 });
+        const isMobile = typeof window !== 'undefined' && window.innerWidth < 1024;
+        const satPx = typeof window !== 'undefined'
+          ? parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat')) || 0
+          : 0;
+        const topReserved = isMobile ? satPx + 50 : 52;
+        const availH = Math.max(80, ch - topReserved);
+        const scale = Math.min(cw / previewSize.w, availH / previewSize.h);
+        setZoom(scale * 0.9);
+        setPan({ x: 0, y: topReserved / 2 });
     }
   }, [activeImage, previewSize]);
 
@@ -849,9 +855,15 @@ const ImageWatermark: React.FC<ImageWatermarkProps> = ({ onBack, isDark, embedde
       e.stopPropagation();
       if (activeImage && containerRef.current && previewSize.w > 0) {
         const { width: cw, height: ch } = containerRef.current.getBoundingClientRect();
-        const scale = Math.min(cw / previewSize.w, ch / previewSize.h);
-        setZoom(scale * 0.9); 
-        setPan({ x: 0, y: 0 });
+        const isMobile = typeof window !== 'undefined' && window.innerWidth < 1024;
+        const satPx = typeof window !== 'undefined'
+          ? parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat')) || 0
+          : 0;
+        const topReserved = isMobile ? satPx + 50 : 52;
+        const availH = Math.max(80, ch - topReserved);
+        const scale = Math.min(cw / previewSize.w, availH / previewSize.h);
+        setZoom(scale * 0.9);
+        setPan({ x: 0, y: topReserved / 2 });
       }
   };
 
@@ -1169,12 +1181,12 @@ const ImageWatermark: React.FC<ImageWatermarkProps> = ({ onBack, isDark, embedde
          </aside>
  
          <main 
-            className="flex-1 flex flex-col order-1 lg:order-2 min-h-0 min-w-0 relative isolate"
+            className="flex-1 flex flex-col order-1 lg:order-2 min-h-0 min-w-0 relative isolate overflow-hidden"
          >
-            {/* Separate backdrop layer so floating buttons avoid nested Backdrop Root conflicts */}
+            {/* Separate backdrop layer extending past top edge so blur never darkens at y=0 */}
             <div
               aria-hidden="true"
-              className="absolute inset-0 pointer-events-none z-0 overflow-hidden"
+              className="absolute -top-14 bottom-0 inset-x-0 pointer-events-none z-0 overflow-hidden"
               style={glassPreviewStyle(isDark)}
             />
             <div className="pointer-events-none absolute top-0 inset-x-0 flex items-center justify-between px-2 pt-[calc(0.625rem+env(safe-area-inset-top,0px))] pb-2.5 sm:px-3 lg:px-5 lg:py-3.5 gap-1.5 z-30 bg-transparent border-0">

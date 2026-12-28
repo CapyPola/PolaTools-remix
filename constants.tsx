@@ -51,7 +51,7 @@ PolaroidIcon.displayName = 'PolaroidIcon';
 export const PROFILE_CONFIG: ProfileConfig = {
   name: "PolaTools",
   title: "小工具集合 & 导航",
-  avatarUrl: "https://bu.dusays.com/2025/12/28/695147de20c81.jpg",
+  avatarUrl: "/pwa-192x192.png",
   mainBlogUrl: "https://capypola.cn/"
 };
 

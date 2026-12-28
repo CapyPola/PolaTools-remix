@@ -739,7 +739,11 @@ const AsciiArtist: React.FC<AsciiArtistProps> = ({ onBack, isDark, embedded = fa
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const padX = cw < 640 ? 12 : 28;
-    const padTop = cw < 640 ? 52 : 60;
+    const satPx =
+      typeof window !== 'undefined'
+        ? parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat')) || 0
+        : 0;
+    const padTop = (cw < 640 ? 54 : 60) + (cw < 1024 ? satPx : 0);
     const padBottom = cw < 640 ? 16 : 24;
     const availW = Math.max(1, cw - padX * 2);
     const availH = Math.max(1, ch - padTop - padBottom);
@@ -1920,7 +1924,7 @@ const AsciiArtist: React.FC<AsciiArtistProps> = ({ onBack, isDark, embedded = fa
 
         {/* RIGHT PREVIEW WORKSPACE */}
         <main
-          className="flex-1 flex flex-col order-1 lg:order-2 min-h-0 min-w-0 relative isolate"
+          className="flex-1 flex flex-col order-1 lg:order-2 min-h-0 min-w-0 relative isolate overflow-hidden"
           onDragOver={(e) => {
             e.preventDefault();
             if (!isDraggingFile) setIsDraggingFile(true);
@@ -1930,10 +1934,10 @@ const AsciiArtist: React.FC<AsciiArtistProps> = ({ onBack, isDark, embedded = fa
           }}
           onDrop={handleDrop}
         >
-          {/* Separate backdrop layer so floating buttons avoid nested Backdrop Root conflicts */}
+          {/* Separate backdrop layer extending past top edge so blur never darkens at y=0 */}
           <div
             aria-hidden="true"
-            className="absolute inset-0 pointer-events-none z-0 overflow-hidden"
+            className="absolute -top-14 bottom-0 inset-x-0 pointer-events-none z-0 overflow-hidden"
             style={glassPreviewStyle(isDark)}
           />
           {/* Transparent Floating Top Action Bar with Unified h-8 Frosted Glass Buttons */}

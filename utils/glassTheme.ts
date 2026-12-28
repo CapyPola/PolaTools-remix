@@ -24,7 +24,7 @@ export const glassSidebarStyle = (isDark: boolean): CSSProperties => ({
 });
 
 export const glassPanelStyle = (isDark: boolean): CSSProperties => ({
-  backgroundColor: isDark ? 'rgba(22, 22, 26, 0.66)' : 'rgba(250, 250, 252, 0.68)',
+  backgroundColor: isDark ? 'rgba(22, 22, 26, 0.72)' : 'rgba(252, 252, 254, 0.72)',
   backdropFilter: UNIFIED_BLUR,
   WebkitBackdropFilter: UNIFIED_BLUR,
   boxShadow: 'none',

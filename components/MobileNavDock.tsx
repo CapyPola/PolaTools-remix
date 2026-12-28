@@ -218,7 +218,7 @@ export const MobileNavDock: React.FC<MobileNavDockProps> = ({
             exit={{ opacity: 0, y: 14 }}
             transition={DOCK_TRANSITION}
             style={dockThemeStyle}
-            className="fixed bottom-0 inset-x-0 z-40 min-h-[calc(52px+env(safe-area-inset-bottom,0px))] px-3 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom,0px))] flex items-center justify-between gap-2 box-border"
+            className="absolute bottom-0 inset-x-0 z-40 min-h-[calc(52px+env(safe-area-inset-bottom,0px))] px-3 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom,0px))] flex items-center justify-between gap-2 box-border"
           >
             {/* Left: Back (when tool selected) + Current Tool Icon & Name or Brand */}
             <div className="flex items-center min-w-0 flex-1 overflow-hidden">
@@ -303,7 +303,7 @@ export const MobileNavDock: React.FC<MobileNavDockProps> = ({
             whileTap={{ scale: 0.9 }}
             transition={DOCK_TRANSITION}
             style={collapsedThemeStyle}
-            className={`fixed bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] right-4 z-40 w-[46px] h-[46px] box-border ${textPrimary}`}
+            className={`absolute bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] right-4 z-40 w-[46px] h-[46px] box-border ${textPrimary}`}
             aria-label="展开底部工具栏"
             title="点击展开底栏"
           >
@@ -324,7 +324,7 @@ export const MobileNavDock: React.FC<MobileNavDockProps> = ({
       <AnimatePresence>
         {isDrawerOpen && (
           <div
-            className="fixed inset-0 z-[70] touch-none overscroll-none"
+            className="absolute inset-0 z-[70] touch-none overscroll-none"
             data-mobile-ignore-scroll="true"
             onWheel={(e) => e.stopPropagation()}
           >

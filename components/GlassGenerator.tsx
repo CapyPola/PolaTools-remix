@@ -501,7 +501,7 @@ const GlassGenerator: React.FC<GlassGeneratorProps> = ({ onBack, isDark, embedde
                />
             </div>
 
-            <div className={`flex-1 flex ${activeTab === 'preview' ? 'items-center' : 'items-start'} justify-center p-4 md:p-8 overflow-y-auto custom-scrollbar`}>
+            <div className={`flex-1 flex ${activeTab === 'preview' ? 'items-center' : 'items-start'} justify-center p-4 pt-[calc(3.5rem+env(safe-area-inset-top,0px))] md:p-8 md:pt-16 overflow-y-auto custom-scrollbar`}>
                {activeTab === 'preview' ? (
                   <GlassPreview settings={settings} previewMode={previewMode} theme={theme} />
                ) : (

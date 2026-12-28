@@ -2055,7 +2055,7 @@ const HalftonePrinter: React.FC<HalftonePrinterProps> = ({ onBack, isDark, embed
 
         {/* RIGHT PREVIEW WORKSPACE */}
         <main
-          className="flex-1 flex flex-col order-1 lg:order-2 min-h-0 min-w-0 relative isolate"
+          className="flex-1 flex flex-col order-1 lg:order-2 min-h-0 min-w-0 relative isolate overflow-hidden"
           onDragOver={(e) => {
             e.preventDefault();
             if (!isDraggingFile) setIsDraggingFile(true);
@@ -2070,10 +2070,10 @@ const HalftonePrinter: React.FC<HalftonePrinterProps> = ({ onBack, isDark, embed
             if (file) loadFile(file);
           }}
         >
-          {/* Separate backdrop layer so floating buttons avoid nested Backdrop Root conflicts */}
+          {/* Separate backdrop layer extending past top edge so blur never darkens at y=0 */}
           <div
             aria-hidden="true"
-            className="absolute inset-0 pointer-events-none z-0 overflow-hidden"
+            className="absolute -top-14 bottom-0 inset-x-0 pointer-events-none z-0 overflow-hidden"
             style={glassPreviewStyle(isDark)}
           />
           {/* Transparent Floating Top Action Bar with Unified h-8 Frosted Glass Buttons */}
@@ -2170,7 +2170,7 @@ const HalftonePrinter: React.FC<HalftonePrinterProps> = ({ onBack, isDark, embed
 
           {/* Preview Canvas Stage */}
           <div
-            className={`flex-1 w-full h-full min-h-0 relative z-10 flex items-center justify-center p-3 pt-14 lg:p-6 lg:pt-16 overflow-hidden ${
+            className={`flex-1 w-full h-full min-h-0 relative z-10 flex items-center justify-center p-3 pt-[calc(3.5rem+env(safe-area-inset-top,0px))] lg:p-6 lg:pt-16 overflow-hidden ${
               zoom > 1 ? 'cursor-grab active:cursor-grabbing' : ''
             }`}
             onWheel={(e) => {

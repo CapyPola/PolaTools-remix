@@ -39,12 +39,17 @@ const Background: React.FC<BackgroundProps> = ({ isDark }) => {
   return (
     <>
       {/* z-0 ensures it is above the body background but behind content */}
-      <div className="fixed inset-0 w-full h-full pointer-events-none z-0 bg-[#0f172a]">
-        {/* Images Layer */}
+      <div
+        className={`fixed inset-x-0 top-0 pointer-events-none z-0 overflow-hidden transition-colors duration-500 ${
+          isDark ? 'bg-[#0f172a]' : 'bg-[#e6e8ee]'
+        }`}
+        style={{ height: 'var(--app-height, 100lvh)', minHeight: '100dvh' }}
+      >
+        {/* Images Layer with generous bleed so backdrop-filter near y=0 never samples edge dark pixels */}
         {BACKGROUND_IMAGES.map((img, index) => (
           <div
             key={img}
-            className={`absolute inset-0 w-full h-full transition-opacity duration-[2000ms] ease-in-out overflow-hidden`}
+            className="absolute -top-16 -bottom-16 -left-8 -right-8 transition-opacity duration-[2000ms] ease-in-out overflow-hidden"
             style={{
               opacity: index === currentIndex ? 1 : 0,
               zIndex: 1

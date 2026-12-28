@@ -8451,7 +8451,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           {/* Preview frosted glass backdrop — stops above the open mobile queue so the queue blurs the raw wallpaper identically to <aside> */}
           <div
             aria-hidden="true"
-            className="absolute inset-x-0 top-0 pointer-events-none z-0"
+            className="absolute -top-14 inset-x-0 pointer-events-none z-0"
             style={{
               ...glassPreviewStyle(isDark),
               bottom:

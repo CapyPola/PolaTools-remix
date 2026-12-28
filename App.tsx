@@ -1,4 +1,4 @@
-import React, { useState, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Search,
@@ -65,17 +65,203 @@ import {
   glassInputStyle,
   glassButtonStyle,
   glassNavActiveStyle,
-  glassPreviewStyle,
   GLASS_FLOATING_BTN_CLASS,
 } from './utils/glassTheme';
 import { useCachedState } from './utils/toolCache';
 import { usePWAInstall } from './utils/usePWAInstall';
+
+// Fires once the lazy-loaded tool chunk commits inside Suspense, without
+// adding any opacity/transform wrapper that would create a Backdrop Root.
+const ToolReadySignal: React.FC<{ onReady: () => void; children: React.ReactNode }> = ({
+  onReady,
+  children,
+}) => {
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
+
+  useEffect(() => {
+    onReadyRef.current();
+  }, []);
+
+  return <>{children}</>;
+};
+
+type RevealPhase = 'loading' | 'reveal-end' | 'switch-start' | 'switch-end' | 'idle';
+
+// Sibling frosted focus-reveal curtain rendered *above* the tool container
+// (never wrapping it). Because no ancestor of the tool ever animates opacity,
+// transform, or filter, the tool's own backdrop-filter stays 100% active from
+// frame 0 while the curtain smoothly focuses the UI in and dissolves its spinner.
+const ToolRevealCurtain: React.FC<{
+  isActive: boolean;
+  isReady: boolean;
+  isDark: boolean;
+}> = ({ isActive, isReady, isDark }) => {
+  const [phase, setPhase] = useState<RevealPhase>(() => (isReady ? 'idle' : 'loading'));
+  const [spinnerVisible, setSpinnerVisible] = useState(() => !isReady);
+  const wasActiveRef = useRef(isActive);
+  const wasReadyRef = useRef(isReady);
+  const raf1Ref = useRef<number | null>(null);
+  const raf2Ref = useRef<number | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearScheduled = useCallback(() => {
+    if (raf1Ref.current !== null) {
+      cancelAnimationFrame(raf1Ref.current);
+      raf1Ref.current = null;
+    }
+    if (raf2Ref.current !== null) {
+      cancelAnimationFrame(raf2Ref.current);
+      raf2Ref.current = null;
+    }
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    const justBecameReady = isReady && !wasReadyRef.current;
+    const justBecameActive = isActive && !wasActiveRef.current;
+    wasReadyRef.current = isReady;
+    wasActiveRef.current = isActive;
+
+    if (!isActive) {
+      clearScheduled();
+      if (isReady) {
+        setPhase('idle');
+        setSpinnerVisible(false);
+      }
+      return;
+    }
+
+    if (!isReady) {
+      clearScheduled();
+      setPhase('loading');
+      setSpinnerVisible(true);
+      return;
+    }
+
+    if (justBecameReady) {
+      clearScheduled();
+      if (prefersReduced) {
+        setSpinnerVisible(false);
+        setPhase('idle');
+        return;
+      }
+      // Keep the frosted curtain up for two frames so the tool's real
+      // backdrop-filter surface paints underneath before starting the focus-in.
+      raf1Ref.current = requestAnimationFrame(() => {
+        raf2Ref.current = requestAnimationFrame(() => {
+          setSpinnerVisible(false);
+          setPhase('reveal-end');
+          timerRef.current = setTimeout(() => {
+            setPhase('idle');
+            timerRef.current = null;
+          }, 380);
+        });
+      });
+      return;
+    }
+
+    if (justBecameActive) {
+      clearScheduled();
+      if (prefersReduced) {
+        setSpinnerVisible(false);
+        setPhase('idle');
+        return;
+      }
+      setSpinnerVisible(false);
+      setPhase('switch-start');
+      raf1Ref.current = requestAnimationFrame(() => {
+        raf2Ref.current = requestAnimationFrame(() => {
+          setPhase('switch-end');
+          timerRef.current = setTimeout(() => {
+            setPhase('idle');
+            timerRef.current = null;
+          }, 280);
+        });
+      });
+    }
+  }, [isActive, isReady, clearScheduled]);
+
+  useEffect(() => clearScheduled, [clearScheduled]);
+
+  if (phase === 'idle') return null;
+
+  const isLoading = phase === 'loading';
+  const isSwitchStart = phase === 'switch-start';
+  const isFadingOut = phase === 'reveal-end' || phase === 'switch-end';
+
+  const bgRgb = isDark ? '22, 22, 26' : '244, 244, 247';
+  const startAlpha = isDark ? 0.5 : 0.54;
+  const switchAlpha = isDark ? 0.22 : 0.24;
+
+  const curtainStyle: React.CSSProperties = {
+    backgroundColor: isLoading
+      ? `rgba(${bgRgb}, ${startAlpha})`
+      : isSwitchStart
+        ? `rgba(${bgRgb}, ${switchAlpha})`
+        : `rgba(${bgRgb}, 0)`,
+    backdropFilter: isLoading
+      ? 'blur(32px) saturate(180%)'
+      : isSwitchStart
+        ? 'blur(14px) saturate(120%)'
+        : 'blur(0px) saturate(100%)',
+    WebkitBackdropFilter: isLoading
+      ? 'blur(32px) saturate(180%)'
+      : isSwitchStart
+        ? 'blur(14px) saturate(120%)'
+        : 'blur(0px) saturate(100%)',
+    transitionProperty: isFadingOut
+      ? 'backdrop-filter, -webkit-backdrop-filter, background-color'
+      : 'none',
+    transitionDuration: phase === 'switch-end' ? '240ms' : phase === 'reveal-end' ? '340ms' : '0ms',
+    transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    pointerEvents: isLoading ? 'auto' : 'none',
+  };
+
+  const showSpinnerNode = isLoading || phase === 'reveal-end';
+
+  return (
+    <div
+      aria-hidden={!isLoading}
+      style={curtainStyle}
+      className="absolute -top-14 bottom-0 inset-x-0 z-[35] flex items-center justify-center pt-14"
+    >
+      {showSpinnerNode && (
+        <div
+          style={{
+            opacity: spinnerVisible ? 1 : 0,
+            transform: spinnerVisible
+              ? 'translateY(0px) scale(1)'
+              : 'translateY(-8px) scale(0.92)',
+            transition: 'opacity 200ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+          }}
+          className={`flex items-center gap-2.5 px-4 py-2.5 rounded-2xl text-xs font-medium border ${
+            isDark
+              ? 'bg-white/[0.08] border-white/[0.14] text-white/85 shadow-[0_12px_32px_rgba(0,0,0,0.32)]'
+              : 'bg-white/70 border-black/[0.08] text-[#141416] shadow-[0_12px_28px_rgba(15,23,42,0.12)]'
+          }`}
+        >
+          <Loader2 size={15} className="animate-spin opacity-80" />
+          <span>正在加载工具模块...</span>
+        </div>
+      )}
+    </div>
+  );
+};
 
 const App: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [activeToolId, setActiveToolId] = useState<string | null>(null);
   // Keep visited tools mounted in memory so switching tools never loses uploads/edits
   const [mountedToolIds, setMountedToolIds] = useState<string[]>([]);
+  const [readyToolIds, setReadyToolIds] = useState<Record<string, boolean>>({});
   const [sidebarCollapsed, setSidebarCollapsed] = useCachedState<boolean>('shell:sidebarCollapsed', false);
 
   const [isDark, setIsDark] = useState(() => {
@@ -101,18 +287,20 @@ const App: React.FC = () => {
   const [showInstallModal, setShowInstallModal] = useState(false);
 
   useEffect(() => {
+    const nextColor =
+      activeToolId !== null
+        ? isDark
+          ? '#16161a'
+          : '#f4f4f7'
+        : isDark
+          ? '#0f172a'
+          : '#e6e8ee';
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
-      const nextColor =
-        activeToolId !== null
-          ? isDark
-            ? '#16161a'
-            : '#f4f4f7'
-          : isDark
-            ? '#0f172a'
-            : '#1e293b';
       meta.setAttribute('content', nextColor);
     }
+    document.documentElement.style.backgroundColor = nextColor;
+    document.body.style.backgroundColor = nextColor;
   }, [isDark, activeToolId]);
 
   const handleInstallClick = async () => {
@@ -168,24 +356,24 @@ const App: React.FC = () => {
     }
   };
 
-  const renderToolById = (id: string) => (
-    <Suspense
-      fallback={
-        <div className="w-full h-full flex items-center justify-center">
-          <div className={`flex items-center gap-2.5 px-4 py-2.5 rounded-2xl text-xs font-medium backdrop-blur-md border ${
-            isDark
-              ? 'bg-white/[0.06] border-white/[0.12] text-white/80'
-              : 'bg-white/60 border-black/[0.08] text-[#141416]'
-          }`}>
-            <Loader2 size={15} className="animate-spin opacity-80" />
-            <span>正在加载工具模块...</span>
-          </div>
-        </div>
-      }
-    >
-      {renderToolContentById(id)}
-    </Suspense>
-  );
+  const markToolReady = useCallback((id: string) => {
+    setReadyToolIds(prev => (prev[id] ? prev : { ...prev, [id]: true }));
+  }, []);
+
+  const renderToolById = (id: string) => {
+    const isActive = activeToolId === id;
+    const isReady = Boolean(readyToolIds[id]);
+    return (
+      <>
+        <Suspense fallback={null}>
+          <ToolReadySignal onReady={() => markToolReady(id)}>
+            {renderToolContentById(id)}
+          </ToolReadySignal>
+        </Suspense>
+        <ToolRevealCurtain isActive={isActive} isReady={isReady} isDark={isDark} />
+      </>
+    );
+  };
 
   // Flat VinylCard-matched sidebar palette
   const sbTextPrimary = isDark ? 'text-white' : 'text-[#141416]';
@@ -196,7 +384,10 @@ const App: React.FC = () => {
   const sbActiveIcon = isDark ? 'text-[#3b9eff]' : 'text-[#0071e3]';
 
   return (
-    <div className={`h-[100dvh] lg:h-screen overflow-hidden overscroll-none lg:flex relative font-sans select-none transition-colors duration-500 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>
+    <div
+      style={{ height: 'var(--app-height, 100dvh)' }}
+      className={`lg:!h-screen overflow-hidden overscroll-none lg:flex relative font-sans select-none transition-colors duration-500 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}
+    >
       <Background isDark={isDark} />
 
       {/* ===================================================================== */}
@@ -428,8 +619,8 @@ const App: React.FC = () => {
       <div
         className={
           activeToolId === null
-            ? 'fixed inset-0 lg:static lg:flex-1 lg:min-w-0 lg:h-full overflow-y-auto overscroll-none no-scrollbar'
-            : 'fixed inset-0 lg:static lg:flex-1 lg:min-w-0 lg:h-full overflow-hidden'
+            ? 'absolute inset-0 lg:static lg:flex-1 lg:min-w-0 lg:h-full overflow-y-auto overscroll-none no-scrollbar'
+            : 'absolute inset-0 lg:static lg:flex-1 lg:min-w-0 lg:h-full overflow-hidden'
         }
       >
         {/* Shared Desktop & Mobile Welcome / Home View with smooth return transition */}
@@ -483,7 +674,7 @@ const App: React.FC = () => {
             key={id}
             className={
               activeToolId === id
-                ? 'w-full h-full tool-page-enter'
+                ? 'relative w-full h-full overflow-hidden'
                 : 'hidden'
             }
           >
