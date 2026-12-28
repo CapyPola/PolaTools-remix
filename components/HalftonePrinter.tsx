@@ -2170,7 +2170,7 @@ const HalftonePrinter: React.FC<HalftonePrinterProps> = ({ onBack, isDark, embed
 
           {/* Preview Canvas Stage */}
           <div
-            className={`flex-1 w-full h-full min-h-0 relative z-10 flex items-center justify-center p-3 pt-[calc(3.5rem+env(safe-area-inset-top,0px))] lg:p-6 lg:pt-16 overflow-hidden ${
+            className={`flex-1 w-full h-full min-h-0 relative z-10 flex items-center justify-center p-4 pt-[calc(3.75rem+env(safe-area-inset-top,0px))] pb-4 lg:p-8 lg:pt-[4.5rem] overflow-hidden ${
               zoom > 1 ? 'cursor-grab active:cursor-grabbing' : ''
             }`}
             onWheel={(e) => {
@@ -2212,11 +2212,11 @@ const HalftonePrinter: React.FC<HalftonePrinterProps> = ({ onBack, isDark, embed
                   transformOrigin: 'center center',
                   transition: isPanningRef.current ? 'none' : 'transform 120ms ease-out',
                 }}
-                className="max-w-full max-h-full flex items-center justify-center"
+                className="w-full h-full min-w-0 min-h-0 flex items-center justify-center"
               >
                 <canvas
                   ref={canvasRef}
-                  className="max-w-full max-h-[calc(52vh-72px)] lg:max-h-[calc(100vh-110px)] object-contain block rounded-[4px] shadow-2xl"
+                  className="max-w-full max-h-full w-auto h-auto object-contain block rounded-[4px] shadow-2xl"
                 />
               </div>
             ) : (

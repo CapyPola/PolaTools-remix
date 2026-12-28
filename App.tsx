@@ -287,21 +287,10 @@ const App: React.FC = () => {
   const [showInstallModal, setShowInstallModal] = useState(false);
 
   useEffect(() => {
-    const nextColor =
-      activeToolId !== null
-        ? isDark
-          ? '#16161a'
-          : '#f4f4f7'
-        : isDark
-          ? '#0f172a'
-          : '#e6e8ee';
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) {
-      meta.setAttribute('content', nextColor);
-    }
-    document.documentElement.style.backgroundColor = nextColor;
-    document.body.style.backgroundColor = nextColor;
-  }, [isDark, activeToolId]);
+    const fallbackColor = isDark ? '#0f172a' : '#e6e8ee';
+    document.documentElement.style.backgroundColor = fallbackColor;
+    document.body.style.backgroundColor = fallbackColor;
+  }, [isDark]);
 
   const handleInstallClick = async () => {
     const res = await promptInstall();
