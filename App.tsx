@@ -373,9 +373,23 @@ const App: React.FC = () => {
   const [showInstallModal, setShowInstallModal] = useState(false);
 
   useEffect(() => {
-    document.documentElement.style.backgroundColor = 'transparent';
-    document.body.style.backgroundColor = 'transparent';
-    document.documentElement.style.setProperty('--ios-blur-fix-bg', isDark ? '#000000' : '#ffffff');
+    const surfaceColor = isDark ? '#16161a' : '#e6e8ee';
+    document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+    document.documentElement.style.backgroundColor = surfaceColor;
+    document.body.style.backgroundColor = surfaceColor;
+    document.documentElement.style.removeProperty('--ios-blur-fix-bg');
+
+    const themeMetas = Array.from(document.querySelectorAll('meta[name="theme-color"]'));
+    if (themeMetas.length > 0) {
+      themeMetas[0].removeAttribute('media');
+      themeMetas[0].setAttribute('content', surfaceColor);
+      themeMetas.slice(1).forEach(meta => meta.remove());
+    } else {
+      const meta = document.createElement('meta');
+      meta.name = 'theme-color';
+      meta.content = surfaceColor;
+      document.head.appendChild(meta);
+    }
   }, [isDark]);
 
   const handleInstallClick = async () => {

@@ -8,6 +8,9 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#16161a" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#e6e8ee" media="(prefers-color-scheme: light)" />
     <meta name="apple-mobile-web-app-title" content="PolaTools" />
     <meta property="og:title" content="PolaTools" />
     <meta property="og:description" content="PolaTools - 由 CapyPola 打造的玻璃拟态个人小工具与日历编辑集合。" />
@@ -246,37 +249,22 @@
       body::-webkit-scrollbar {
         display: none;
       }
+      :root {
+        color-scheme: dark;
+      }
       html, body {
-        background-color: transparent;
+        background-color: #16161a;
       }
       body {
         color: #f8fafc;
         overflow-x: hidden;
       }
-      :root {
-        --ios-blur-fix-bg: #000000;
-      }
       @media (prefers-color-scheme: light) {
         :root {
-          --ios-blur-fix-bg: #ffffff;
+          color-scheme: light;
         }
-      }
-      .ios-blur-fix {
-        display: none;
-      }
-      @media (display-mode: standalone), (display-mode: fullscreen) {
-        .ios-blur-fix {
-          display: block;
-          position: fixed;
-          top: 0;
-          left: 0;
-          right: 0;
-          height: 12px;
-          z-index: 2147483647;
-          pointer-events: none;
-          background-color: var(--ios-blur-fix-bg, #000000);
-          -webkit-background-clip: text;
-          background-clip: text;
+        html, body {
+          background-color: #e6e8ee;
         }
       }
       ::-webkit-scrollbar {
@@ -427,7 +415,6 @@
     </style>
   </head>
   <body>
-    <div class="ios-blur-fix" aria-hidden="true"></div>
     <div id="ascii-splash" aria-hidden="true">
       <canvas id="ascii-splash-canvas"></canvas>
     </div>
