@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Screenshots & local attachments (not used by app)
+public/assets/aistudio/
