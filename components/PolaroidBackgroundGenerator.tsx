@@ -1308,7 +1308,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
              className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col order-2 lg:order-1 h-[46%] lg:h-full relative overflow-hidden rounded-none border-t lg:border-t-0 lg:border-r ${flatDividerClass(isDark)} transition-all`}
              style={uiPanelStyle}
            >
-              <div className="flex-1 overflow-y-auto p-4 pb-20 md:p-6 lg:pb-6 space-y-5 no-scrollbar">
+              <div className="flex-1 overflow-y-auto p-4 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:p-6 lg:pb-6 space-y-5 no-scrollbar">
                   {/* 模式切换（100% 宽度） */}
                   <div className="w-full">
                     <LiquidSegmented
@@ -1771,7 +1771,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
            >
                {/* Action Button */}
                {embedded && (
-                 <div className="flex absolute top-3 right-3 lg:top-5 lg:right-5 z-30 pointer-events-none">
+                 <div className="flex absolute top-[calc(0.75rem+env(safe-area-inset-top,0px))] right-3 lg:top-5 lg:right-5 z-30 pointer-events-none">
                    <button
                      type="button"
                      onClick={handleBatchDownload}
@@ -1785,7 +1785,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                )}
 
                {/* Content Area */}
-               <div className="flex-1 w-full h-full relative flex items-center justify-center p-2.5 sm:p-4 lg:p-12">
+               <div className="flex-1 w-full h-full relative flex items-center justify-center px-2.5 pb-2.5 pt-[calc(0.625rem+env(safe-area-inset-top,0px))] sm:px-4 sm:pb-4 sm:pt-[calc(1rem+env(safe-area-inset-top,0px))] lg:p-12">
                    {hasImages ? (
                        mode === 'wallpaper' ? (
                            <div className="w-full h-full flex items-center justify-center">

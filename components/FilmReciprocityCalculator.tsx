@@ -368,7 +368,7 @@ const FilmReciprocityCalculator: React.FC<FilmReciprocityCalculatorProps> = ({ o
         {/* LEFT: SETTINGS & INPUT — single unified frosted surface, zero nested card boxes */}
         <aside className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col shrink-0 lg:overflow-y-auto no-scrollbar border-b lg:border-b-0 lg:border-r ${theme.border} rounded-none`} style={panelStyle}>
             
-            <div className={`p-5 md:p-6 flex flex-col gap-5 ${theme.textMain}`}>
+            <div className={`p-5 pt-[calc(1.25rem+env(safe-area-inset-top,0px))] md:p-6 lg:pt-6 flex flex-col gap-5 ${theme.textMain}`}>
                 
                 {/* 测光读数 */}
                 <CollapsibleSection title="测光读数" isDark={isDark} noDivider>
@@ -512,7 +512,7 @@ const FilmReciprocityCalculator: React.FC<FilmReciprocityCalculatorProps> = ({ o
         </aside>
 
         {/* RIGHT: RESULT & TIMER */}
-        <div className="flex-1 flex flex-col gap-0 lg:overflow-y-auto custom-scrollbar pb-20 lg:pb-0 rounded-none" style={glassPreviewStyle(isDark)}>
+        <div className="flex-1 flex flex-col gap-0 lg:overflow-y-auto custom-scrollbar pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] lg:pb-0 rounded-none" style={glassPreviewStyle(isDark)}>
             
             {/* RESULT CARD */}
             <div className={`flex-1 rounded-none overflow-hidden flex flex-col relative transition-all duration-300 ${calculatedTime ? '' : 'opacity-80'}`}>

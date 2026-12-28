@@ -139,7 +139,7 @@ const CssGradientGenerator: React.FC<{ onBack: () => void; isDark: boolean; embe
               className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col order-2 lg:order-1 lg:border-r ${divider} border-t lg:border-t-0 overflow-hidden`}
               style={panelStyle}
             >
-               <div className="flex-1 overflow-y-auto mobile-no-scrollbar custom-scrollbar p-4 pb-20 md:p-5 lg:pb-5 space-y-4">
+               <div className="flex-1 overflow-y-auto mobile-no-scrollbar custom-scrollbar p-4 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:p-5 lg:pb-5 space-y-4">
                   <CollapsibleSection title="基础设置" isDark={isDark} noDivider contentClassName="pt-3 space-y-4">
                       <LiquidSegmented
                         value={type}
@@ -304,7 +304,7 @@ const CssGradientGenerator: React.FC<{ onBack: () => void; isDark: boolean; embe
                   <button
                     type="button"
                     onClick={handleRandomize}
-                    className="flex absolute top-3 right-3 lg:top-4 lg:right-4 z-20 items-center gap-1.5 px-3 py-1.5 rounded-[8px] text-xs font-medium text-white bg-black/30 hover:bg-black/45 backdrop-blur-md transition-colors"
+                    className="flex absolute top-[calc(0.75rem+env(safe-area-inset-top,0px))] right-3 lg:top-4 lg:right-4 z-20 items-center gap-1.5 px-3 py-1.5 rounded-[8px] text-xs font-medium text-white bg-black/30 hover:bg-black/45 backdrop-blur-md transition-colors"
                   >
                     <RefreshCw size={13} strokeWidth={1.75} />
                     <span>随机配色</span>

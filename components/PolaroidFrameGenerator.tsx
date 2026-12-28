@@ -806,7 +806,7 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
              className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col border-b lg:border-b-0 lg:border-r ${flatDividerClass(isDark)} lg:overflow-y-auto no-scrollbar relative z-10 rounded-none`}
              style={glassPanelStyle(isDark)}
            >
-              <div className="p-4 md:p-6 space-y-5">
+              <div className="p-4 pt-[calc(1rem+env(safe-area-inset-top,0px))] md:p-6 lg:pt-6 space-y-5">
                   {/* 上传图片 */}
                   <CollapsibleSection title="上传图片" isDark={isDark} noDivider>
                      <div 
@@ -1070,7 +1070,7 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
 
            {/* RIGHT AREA: PREVIEW GRID */}
            <div
-             className={`w-full lg:flex-1 min-w-0 flex flex-col lg:overflow-y-auto p-3 pb-20 sm:p-4 sm:pb-20 lg:p-0 min-h-[400px] rounded-none ${bgStyle === 'blur' ? 'no-scrollbar' : 'mobile-no-scrollbar custom-scrollbar'}`}
+             className={`w-full lg:flex-1 min-w-0 flex flex-col lg:overflow-y-auto p-3 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] sm:p-4 sm:pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] lg:p-0 min-h-[400px] rounded-none ${bgStyle === 'blur' ? 'no-scrollbar' : 'mobile-no-scrollbar custom-scrollbar'}`}
              style={glassPreviewStyle(isDark)}
            >
                {embedded && (

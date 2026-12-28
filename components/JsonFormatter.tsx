@@ -275,7 +275,7 @@ const JsonFormatter: React.FC<JsonFormatterProps> = ({ onBack, isDark, embedded 
             
             {/* LEFT PANEL: INPUT */}
             <div className={`flex-1 flex flex-col rounded-none border-b lg:border-b-0 lg:border-r ${isDark ? 'border-white/[0.08]' : 'border-black/[0.07]'} overflow-hidden transition-all`} style={panelStyle}>
-                <div className={`h-12 border-b ${theme.border} bg-white/5 flex items-center justify-between px-4 shrink-0`}>
+                <div className={`h-[calc(3rem+env(safe-area-inset-top,0px))] lg:h-12 pt-[env(safe-area-inset-top,0px)] lg:pt-0 border-b ${theme.border} bg-white/5 flex items-center justify-between px-4 shrink-0`}>
                    <span className="text-xs font-bold opacity-70">
                       原始 JSON
                    </span>
@@ -338,7 +338,7 @@ const JsonFormatter: React.FC<JsonFormatterProps> = ({ onBack, isDark, embedded 
                    </button>
                </div>
 
-               <div className={`flex-1 overflow-auto custom-scrollbar relative ${theme.bgInput}`}>
+               <div className={`flex-1 overflow-auto custom-scrollbar relative pb-[calc(4.25rem+env(safe-area-inset-bottom,0px))] lg:pb-0 ${theme.bgInput}`}>
                   {error ? (
                       <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center animate-in fade-in zoom-in-95 duration-200">
                           <div className="w-12 h-12 bg-red-500/10 rounded-full flex items-center justify-center text-red-500 mb-4 border border-red-500/20">

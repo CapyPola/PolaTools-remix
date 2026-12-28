@@ -92,6 +92,11 @@ const App: React.FC = () => {
     return () => mediaQuery.removeEventListener('change', handleChange);
   }, []);
 
+  useEffect(() => {
+    const win = window as Window & { __dismissAsciiSplash?: () => void };
+    win.__dismissAsciiSplash?.();
+  }, []);
+
   const { isInstalled, environment, promptInstall } = usePWAInstall();
   const [showInstallModal, setShowInstallModal] = useState(false);
 
@@ -191,7 +196,7 @@ const App: React.FC = () => {
   const sbActiveIcon = isDark ? 'text-[#3b9eff]' : 'text-[#0071e3]';
 
   return (
-    <div className={`min-h-screen lg:h-screen lg:overflow-hidden lg:flex relative font-sans select-none transition-colors duration-500 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>
+    <div className={`h-[100dvh] lg:h-screen overflow-hidden overscroll-none lg:flex relative font-sans select-none transition-colors duration-500 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>
       <Background isDark={isDark} />
 
       {/* ===================================================================== */}
@@ -402,20 +407,6 @@ const App: React.FC = () => {
               </a>
             )}
             <div className={`flex items-center ${sidebarCollapsed ? 'flex-col gap-1.5' : 'gap-1 shrink-0'}`}>
-              {!isInstalled && (
-                <button
-                  type="button"
-                  onClick={handleInstallClick}
-                  className={`h-8 rounded-[8px] flex items-center justify-center gap-1.5 shrink-0 transition-colors ${
-                    sidebarCollapsed ? 'w-8' : 'px-2 text-[11px] font-medium'
-                  } ${sbTextSecondary} ${sbHoverBg} hover:${sbTextPrimary}`}
-                  title="安装应用到桌面"
-                  aria-label="安装应用到桌面"
-                >
-                  <Download size={14} strokeWidth={1.85} />
-                  {!sidebarCollapsed && <span>安装</span>}
-                </button>
-              )}
               <button
                 type="button"
                 onClick={toggleTheme}
@@ -429,22 +420,6 @@ const App: React.FC = () => {
           </div>
       </aside>
 
-      {/* Immersive Safe-Area Top Glass Extension for Notch & Dynamic Island */}
-      <div
-        aria-hidden="true"
-        className="lg:hidden fixed top-0 inset-x-0 z-[45] pointer-events-none"
-        style={{
-          height: 'env(safe-area-inset-top, 0px)',
-          ...(activeToolId !== null
-            ? glassPreviewStyle(isDark)
-            : {
-                backgroundColor: isDark ? 'rgba(15, 23, 42, 0.20)' : 'rgba(255, 255, 255, 0.12)',
-                backdropFilter: 'blur(20px) saturate(160%)',
-                WebkitBackdropFilter: 'blur(20px) saturate(160%)',
-              }),
-        }}
-      />
-
       {/* ===================================================================== */}
       {/* UNIFIED WORKSPACE & HOME VIEW (Desktop lg+ & Mobile < lg)             */}
       {/* Single React mount tree preserves state on resize and keeps root      */}
@@ -453,7 +428,7 @@ const App: React.FC = () => {
       <div
         className={
           activeToolId === null
-            ? 'w-full min-h-screen lg:min-h-0 lg:flex-1 lg:min-w-0 lg:h-full relative overflow-y-auto no-scrollbar'
+            ? 'fixed inset-0 lg:static lg:flex-1 lg:min-w-0 lg:h-full overflow-y-auto overscroll-none no-scrollbar'
             : 'fixed inset-0 lg:static lg:flex-1 lg:min-w-0 lg:h-full overflow-hidden'
         }
       >
@@ -466,7 +441,7 @@ const App: React.FC = () => {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -8, scale: 0.99 }}
               transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-              className="relative flex flex-col items-center justify-center min-h-screen lg:min-h-0 lg:h-full px-6 pt-[calc(2.5rem+env(safe-area-inset-top,0px))] pb-[calc(6rem+env(safe-area-inset-bottom,0px))] lg:p-10"
+              className="relative flex flex-col items-center justify-center min-h-full lg:h-full px-6 pt-[calc(2.5rem+env(safe-area-inset-top,0px))] pb-[calc(6rem+env(safe-area-inset-bottom,0px))] lg:p-10 overscroll-none"
             >
               <div className="text-center w-full max-w-3xl space-y-3">
                 <AsciiTitleCanvas
@@ -508,7 +483,7 @@ const App: React.FC = () => {
             key={id}
             className={
               activeToolId === id
-                ? 'w-full h-full pt-[env(safe-area-inset-top,0px)] lg:pt-0 tool-page-enter'
+                ? 'w-full h-full tool-page-enter'
                 : 'hidden'
             }
           >
@@ -529,8 +504,6 @@ const App: React.FC = () => {
         onPrefetchTool={preloadToolById}
         searchTerm={searchTerm}
         setSearchTerm={setSearchTerm}
-        showInstallButton={!isInstalled}
-        onInstallClick={handleInstallClick}
       />
 
       <PWAInstallModal

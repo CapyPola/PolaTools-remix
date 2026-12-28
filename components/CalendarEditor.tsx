@@ -6524,7 +6524,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
             />
           </div>
 
-          <div className="flex-1 overflow-y-auto no-scrollbar p-4 pb-20 lg:p-5 lg:pb-5 space-y-4">
+          <div className="flex-1 overflow-y-auto no-scrollbar p-4 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] lg:p-5 lg:pb-5 space-y-4">
             <input type="file" multiple ref={fileInputRef} className="hidden" onChange={handleFileUpload} accept="image/*" />
 
             {/* --- TAB: 基础 --- */}
@@ -8462,7 +8462,7 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           />
 
           {/* Action Bar + Drag Target Switcher above Preview */}
-          <div className="relative flex w-full items-center justify-between px-1.5 sm:px-3 lg:px-5 pt-2 pb-1 lg:pt-4 lg:pb-2 gap-1 sm:gap-2 lg:gap-3 shrink-0 z-30 overflow-x-auto no-scrollbar">
+          <div className="relative flex w-full items-center justify-between px-1.5 sm:px-3 lg:px-5 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-1 lg:pt-4 lg:pb-2 gap-1 sm:gap-2 lg:gap-3 shrink-0 z-30 overflow-x-auto no-scrollbar">
             <div className="flex items-center gap-1 lg:gap-2 shrink-0">
               <div className="shrink-0">
                 <LiquidSegmented

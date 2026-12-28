@@ -218,7 +218,7 @@ const Base64Converter: React.FC<Base64ConverterProps> = ({ onBack, isDark, embed
         {/* MAIN CONTENT — unified seamless frosted surface without top-bar border */}
         <main className="flex-1 overflow-hidden p-0 relative flex flex-col gap-0" style={panelStyle}>
             {embedded && (
-              <div className={`flex items-center justify-center py-2.5 px-4 lg:py-3 lg:px-6 shrink-0 border-b ${theme.border}`}>
+              <div className={`flex items-center justify-center pt-[calc(0.625rem+env(safe-area-inset-top,0px))] pb-2.5 px-4 lg:py-3 lg:px-6 shrink-0 border-b ${theme.border}`}>
                 <LiquidSegmented
                   value={mode}
                   onChange={setMode}
@@ -403,7 +403,7 @@ const Base64Converter: React.FC<Base64ConverterProps> = ({ onBack, isDark, embed
                     </div>
 
                     {/* PREVIEW */}
-                    <div className="flex-1 flex flex-col rounded-none overflow-hidden pb-16 lg:pb-0">
+                    <div className="flex-1 flex flex-col rounded-none overflow-hidden pb-[calc(4.25rem+env(safe-area-inset-bottom,0px))] lg:pb-0">
                         <div className={`h-12 border-b ${theme.border} flex items-center justify-between px-4 shrink-0`}>
                             <span className={`text-xs font-bold ${theme.textSecondary}`}>图片预览</span>
                             <button 

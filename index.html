@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>PolaTools</title>
     <meta name="description" content="PolaTools - 由 CapyPola 打造的玻璃拟态个人小工具与日历编辑集合。" />
-    <meta name="theme-color" content="#0f172a" />
+    <meta name="theme-color" content="#070b14" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -17,33 +17,95 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
-    <link rel="icon" href="https://bu.dusays.com/2026/01/06/695cd500a19cc.ico" />
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-      tailwind.config = {
-        theme: {
-          extend: {
-            fontFamily: {
-              sans: [
-                '-apple-system',
-                'BlinkMacSystemFont',
-                '"SF Pro Display"',
-                '"Plus Jakarta Sans"',
-                '"Noto Sans SC"',
-                '"PingFang SC"',
-                '"Microsoft YaHei"',
-                'sans-serif'
-              ]
-            }
-          }
-        }
-      };
-    </script>
+    <style id="ascii-splash-critical-style">
+      html, body {
+        background-color: #0b1322;
+        background-image: radial-gradient(circle at 26% 18%, #1a2d4d 0%, #0d1729 48%, #070b14 100%);
+        margin: 0;
+        padding: 0;
+      }
+      #ascii-splash {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100dvh;
+        min-height: 100vh;
+        z-index: 99999;
+        overflow: hidden;
+        padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+        box-sizing: border-box;
+        background:
+          radial-gradient(ellipse at 26% 18%, rgba(56, 130, 210, 0.22), transparent 54%),
+          radial-gradient(ellipse at 78% 84%, rgba(30, 64, 120, 0.24), transparent 58%),
+          rgba(10, 17, 32, 0.56);
+        backdrop-filter: blur(36px) saturate(185%);
+        -webkit-backdrop-filter: blur(36px) saturate(185%);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition:
+          opacity 380ms cubic-bezier(0.22, 1, 0.36, 1),
+          transform 380ms cubic-bezier(0.22, 1, 0.36, 1),
+          filter 380ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      #ascii-splash.is-leaving {
+        opacity: 0;
+        transform: scale(1.018);
+        filter: blur(10px);
+        pointer-events: none;
+      }
+      #ascii-splash-canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      .ascii-splash-center {
+        position: relative;
+        z-index: 2;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        pointer-events: none;
+        user-select: none;
+        padding: 18px 28px;
+        border-radius: 20px;
+        background: rgba(255, 255, 255, 0.08);
+        backdrop-filter: blur(24px) saturate(190%);
+        -webkit-backdrop-filter: blur(24px) saturate(190%);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+      }
+      .ascii-splash-wordmark {
+        font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+        font-size: clamp(18px, 4.6vw, 24px);
+        font-weight: 700;
+        letter-spacing: 0.36em;
+        padding-left: 0.36em;
+        color: #f0f9ff;
+        text-shadow: 0 0 18px rgba(125, 211, 252, 0.55);
+      }
+      .ascii-splash-sub {
+        font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+        font-size: 11px;
+        font-weight: 500;
+        letter-spacing: 0.22em;
+        padding-left: 0.22em;
+        color: rgba(186, 230, 253, 0.84);
+      }
+    </style>
+    <script
+      defer
+      src="https://cdn.tailwindcss.com"
+      onload="if(window.tailwind){window.tailwind.config={theme:{extend:{fontFamily:{sans:['-apple-system','BlinkMacSystemFont','&quot;SF Pro Display&quot;','&quot;Plus Jakarta Sans&quot;','&quot;Noto Sans SC&quot;','&quot;PingFang SC&quot;','&quot;Microsoft YaHei&quot;','sans-serif']}}}};}"
+    ></script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/aplayer/dist/APlayer.min.css">
-    <script src="https://cdn.jsdelivr.net/npm/aplayer/dist/APlayer.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/meting@2/dist/Meting.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/stackblur-canvas/2.7.0/stackblur.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/aplayer/dist/APlayer.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/meting@2/dist/Meting.min.js"></script>
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/stackblur-canvas/2.7.0/stackblur.min.js"></script>
     <style>
       @font-face {
         font-family: 'Plus Jakarta Sans';
@@ -177,6 +239,7 @@
         -ms-overflow-style: none;
         scrollbar-width: none;
         min-height: 100dvh;
+        overscroll-behavior: none;
       }
       html::-webkit-scrollbar,
       body::-webkit-scrollbar {
@@ -338,6 +401,203 @@
     </style>
   </head>
   <body>
+    <div id="ascii-splash" aria-hidden="true">
+      <canvas id="ascii-splash-canvas"></canvas>
+      <div class="ascii-splash-center">
+        <div class="ascii-splash-wordmark">POLATOOLS</div>
+        <div class="ascii-splash-sub" id="ascii-splash-sub">LOADING [ @ # % * ]</div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var splash = document.getElementById('ascii-splash');
+        var canvas = document.getElementById('ascii-splash-canvas');
+        var subEl = document.getElementById('ascii-splash-sub');
+        if (!splash || !canvas) return;
+        var ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        var startTs = (window.performance && performance.now) ? performance.now() : Date.now();
+        var disposed = false;
+        var dismissed = false;
+        var rafId = 0;
+
+        var speedMul = 1.15;
+        var targetSpeedMul = 1.15;
+
+        var CHARS = '@#%*+:./=-01><[]';
+        var SUB_FRAMES = [
+          'LOADING [ @ # % * ]',
+          'LOADING [ # % * + ]',
+          'LOADING [ % * + : ]',
+          'LOADING [ * + : @ ]'
+        ];
+        var TRAIL_LEN = 16;
+
+        var w = 0;
+        var h = 0;
+        var dpr = 1;
+        var colW = 18;
+        var rowH = 20;
+        var fontSize = 14;
+        var cols = 0;
+        var drops = [];
+
+        function makeDrop(initial) {
+          var rowCount = Math.max(18, Math.ceil(h / rowH));
+          var glyphs = [];
+          for (var g = 0; g < rowCount + TRAIL_LEN + 8; g++) {
+            glyphs.push(CHARS[Math.floor(Math.random() * CHARS.length)]);
+          }
+          return {
+            y: initial ? -(Math.random() * 12) : -(Math.random() * 8 + 1),
+            speed: 16 + Math.random() * 20,
+            trail: 10 + Math.floor(Math.random() * 9),
+            glyphs: glyphs,
+            mutateTimer: 0
+          };
+        }
+
+        function resize() {
+          var rect = splash.getBoundingClientRect();
+          w = Math.max(240, Math.round(rect.width || window.innerWidth || 390));
+          h = Math.max(320, Math.round(rect.height || window.innerHeight || 844));
+          dpr = Math.min(window.devicePixelRatio || 1, 2);
+          colW = w < 640 ? 15 : 18;
+          rowH = w < 640 ? 18 : 20;
+          fontSize = w < 640 ? 12 : 14;
+          canvas.width = Math.round(w * dpr);
+          canvas.height = Math.round(h * dpr);
+          cols = Math.max(10, Math.ceil(w / colW));
+          while (drops.length < cols) {
+            drops.push(makeDrop(true));
+          }
+          if (drops.length > cols) drops.length = cols;
+        }
+
+        resize();
+        window.addEventListener('resize', resize);
+
+        var lastTs = startTs;
+        var tick = 0;
+        var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+        function frame(now) {
+          if (disposed) return;
+          var dt = Math.min(0.05, Math.max(0.004, (now - lastTs) / 1000));
+          lastTs = now;
+          tick++;
+
+          speedMul += (targetSpeedMul - speedMul) * Math.min(1, dt * 10);
+
+          if (subEl && tick % 6 === 0) {
+            subEl.textContent = SUB_FRAMES[Math.floor(tick / 6) % SUB_FRAMES.length];
+          }
+
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.clearRect(0, 0, w, h);
+          ctx.font = '700 ' + fontSize + 'px "IBM Plex Mono", "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+
+          var maxRows = Math.ceil(h / rowH);
+
+          for (var c = 0; c < cols; c++) {
+            var d = drops[c];
+            if (!reduceMotion) {
+              d.y += d.speed * speedMul * dt;
+            } else if (d.y < maxRows * 0.45) {
+              d.y = maxRows * 0.45 + (c % 5);
+            }
+
+            d.mutateTimer += dt * speedMul;
+            if (d.mutateTimer > 0.08) {
+              d.mutateTimer = 0;
+              var randIdx = Math.floor(Math.random() * d.glyphs.length);
+              d.glyphs[randIdx] = CHARS[Math.floor(Math.random() * CHARS.length)];
+            }
+
+            var headRow = Math.floor(d.y);
+            var x = c * colW + colW * 0.5;
+
+            for (var t = 0; t < d.trail; t++) {
+              var row = headRow - t;
+              if (row < -1 || row > maxRows + 1) continue;
+              var py = row * rowH + rowH * 0.5;
+              var glyphIdx = ((row % d.glyphs.length) + d.glyphs.length) % d.glyphs.length;
+              var ch = d.glyphs[glyphIdx];
+
+              if (t === 0) {
+                ctx.shadowColor = 'rgba(186, 230, 253, 0.85)';
+                ctx.shadowBlur = 8;
+                ctx.fillStyle = 'rgba(248, 250, 252, 0.98)';
+              } else {
+                var ratio = 1 - t / d.trail;
+                var alpha = ratio * ratio * 0.82;
+                ctx.shadowBlur = 0;
+                ctx.fillStyle = t < 3
+                  ? 'rgba(186, 230, 253, ' + alpha.toFixed(3) + ')'
+                  : 'rgba(103, 212, 250, ' + (alpha * 0.78).toFixed(3) + ')';
+              }
+              ctx.fillText(ch, x, py);
+            }
+
+            if (headRow - d.trail > maxRows + 2) {
+              drops[c] = makeDrop(false);
+            }
+          }
+
+          ctx.shadowBlur = 0;
+          if (!reduceMotion) {
+            rafId = window.requestAnimationFrame(frame);
+          }
+        }
+
+        rafId = window.requestAnimationFrame(frame);
+
+        function cleanup() {
+          if (disposed) return;
+          disposed = true;
+          window.removeEventListener('resize', resize);
+          if (rafId) window.cancelAnimationFrame(rafId);
+          if (splash && splash.parentNode) splash.parentNode.removeChild(splash);
+          var critStyle = document.getElementById('ascii-splash-critical-style');
+          if (critStyle && critStyle.parentNode) critStyle.parentNode.removeChild(critStyle);
+        }
+
+        window.__dismissAsciiSplash = function () {
+          if (dismissed || disposed) return;
+          dismissed = true;
+          var now = (window.performance && performance.now) ? performance.now() : Date.now();
+          var loadElapsed = Math.max(0, now - startTs);
+
+          // Speed up ASCII rain proportionally when the app loads quickly
+          if (loadElapsed < 280) {
+            targetSpeedMul = 3.8;
+          } else if (loadElapsed < 750) {
+            targetSpeedMul = 2.6;
+          } else {
+            targetSpeedMul = 1.9;
+          }
+
+          var extraSweep = reduceMotion
+            ? 120
+            : (loadElapsed < 280 ? Math.max(220, 360 - loadElapsed) : (loadElapsed < 750 ? 180 : 60));
+
+          setTimeout(function () {
+            if (disposed) return;
+            splash.classList.add('is-leaving');
+            setTimeout(cleanup, 400);
+          }, extraSweep);
+        };
+
+        setTimeout(function () {
+          if (!dismissed && window.__dismissAsciiSplash) {
+            window.__dismissAsciiSplash();
+          }
+        }, 6500);
+      })();
+    </script>
     <div id="root"></div>
     <script type="module" src="/index.tsx"></script>
   </body>

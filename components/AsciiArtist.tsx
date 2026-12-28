@@ -1300,7 +1300,7 @@ const AsciiArtist: React.FC<AsciiArtistProps> = ({ onBack, isDark, embedded = fa
           </div>
 
           {/* Scrollable Settings */}
-          <div className="flex-1 overflow-y-auto no-scrollbar p-4 pb-20 lg:p-5 lg:pb-5 space-y-4">
+          <div className="flex-1 overflow-y-auto no-scrollbar p-4 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] lg:p-5 lg:pb-5 space-y-4">
             {activeTab === 'ascii' && (
               <>
                 <CollapsibleSection title="字符库" isDark={isDark} noDivider defaultOpen>
@@ -1937,7 +1937,7 @@ const AsciiArtist: React.FC<AsciiArtistProps> = ({ onBack, isDark, embedded = fa
             style={glassPreviewStyle(isDark)}
           />
           {/* Transparent Floating Top Action Bar with Unified h-8 Frosted Glass Buttons */}
-          <div className="pointer-events-none absolute top-0 inset-x-0 flex items-center justify-between px-2.5 py-2.5 lg:px-5 lg:py-3.5 gap-1.5 z-30 bg-transparent border-0">
+          <div className="pointer-events-none absolute top-0 inset-x-0 flex items-center justify-between px-2.5 pt-[calc(0.625rem+env(safe-area-inset-top,0px))] pb-2.5 lg:px-5 lg:py-3.5 gap-1.5 z-30 bg-transparent border-0">
             <div className="pointer-events-auto flex items-center gap-1.5 min-w-0">
               <button
                 type="button"

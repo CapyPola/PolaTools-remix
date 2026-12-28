@@ -676,7 +676,7 @@ const CameraExposureCalculator: React.FC<CameraExposureCalculatorProps> = ({ onB
           
           {/* LEFT: INPUTS */}
           <aside className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col lg:h-full lg:overflow-y-auto no-scrollbar border-b lg:border-b-0 lg:border-r ${theme.border} rounded-none`} style={panelStyle}>
-              <section className="p-4 md:p-5 space-y-3">
+              <section className="p-4 pt-[calc(1rem+env(safe-area-inset-top,0px))] md:p-5 lg:pt-5 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className={`text-xs font-bold tracking-[0.01em] ${theme.textHighlight}`}>测光数据</h2>
                   <div className="flex items-center gap-1.5">
@@ -719,7 +719,7 @@ const CameraExposureCalculator: React.FC<CameraExposureCalculatorProps> = ({ onB
           </aside>
 
           {/* RIGHT: RESULT — sits directly centered on preview surface without nested card box */}
-          <div className="flex-1 flex flex-col items-center justify-center px-4 pt-6 pb-24 md:p-10 lg:pb-10 lg:overflow-y-auto no-scrollbar min-w-0 relative" style={glassPreviewStyle(isDark)}>
+          <div className="flex-1 flex flex-col items-center justify-center px-4 pt-6 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:p-10 lg:pb-10 lg:overflow-y-auto no-scrollbar min-w-0 relative" style={glassPreviewStyle(isDark)}>
               <section className="w-full max-w-lg flex flex-col gap-7">
                  {/* Mode Tabs + Reset Button in same row */}
                  <div className="flex items-center justify-between lg:justify-center gap-2 w-full">

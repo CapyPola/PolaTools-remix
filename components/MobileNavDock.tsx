@@ -3,7 +3,6 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeft,
   ChevronUp,
-  Download,
   ExternalLink,
   Home,
   LayoutGrid,
@@ -29,8 +28,6 @@ interface MobileNavDockProps {
   onPrefetchTool: (id: string) => void;
   searchTerm: string;
   setSearchTerm: (v: string) => void;
-  showInstallButton?: boolean;
-  onInstallClick?: () => void;
 }
 
 const DOCK_TRANSITION = {
@@ -47,8 +44,6 @@ export const MobileNavDock: React.FC<MobileNavDockProps> = ({
   onPrefetchTool,
   searchTerm,
   setSearchTerm,
-  showInstallButton = false,
-  onInstallClick,
 }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -64,10 +59,10 @@ export const MobileNavDock: React.FC<MobileNavDockProps> = ({
     setIsCollapsed(false);
   }, [activeToolId]);
 
-  // Listen to vertical scroll events across all tool settings/content panes on mobile (< lg)
+  // Listen to vertical scroll events only inside scrollable tool panes on mobile (< lg)
   useEffect(() => {
     const handleScrollCapture = (e: Event) => {
-      if (isDrawerOpen) return;
+      if (!activeToolId || isDrawerOpen) return;
       const target = e.target;
       if (!target || typeof window === 'undefined') return;
       if (window.matchMedia('(min-width: 1024px)').matches) return;
@@ -78,14 +73,15 @@ export const MobileNavDock: React.FC<MobileNavDockProps> = ({
       if (target === document || target === document.documentElement || target === document.body) {
         const docEl = document.scrollingElement || document.documentElement;
         nextTop = docEl.scrollTop || window.scrollY || 0;
-        canScrollVertically = docEl.scrollHeight > docEl.clientHeight + 12;
+        canScrollVertically = docEl.scrollHeight > docEl.clientHeight + 24;
       } else if (target instanceof HTMLElement) {
         // Ignore modals (e.g., Vault / Crop / Full preview) and horizontal filmstrips
         if (target.closest('[data-mobile-ignore-scroll="true"]')) return;
         const style = window.getComputedStyle(target);
         if (style.overflowY === 'hidden') return;
-        if (target.scrollHeight <= target.clientHeight + 12) return;
+        if (target.scrollHeight <= target.clientHeight + 24) return;
         nextTop = target.scrollTop;
+        if (nextTop < 0 || nextTop + target.clientHeight > target.scrollHeight + 2) return;
         canScrollVertically = true;
       }
 
@@ -109,7 +105,7 @@ export const MobileNavDock: React.FC<MobileNavDockProps> = ({
     return () => {
       window.removeEventListener('scroll', handleScrollCapture, { capture: true });
     };
-  }, [isDrawerOpen]);
+  }, [activeToolId, isDrawerOpen]);
 
   // Lock background page scroll while the right-side tool drawer is open
   useEffect(() => {
@@ -159,16 +155,16 @@ export const MobileNavDock: React.FC<MobileNavDockProps> = ({
 
   const sharedMobileGlass: React.CSSProperties = isDark
     ? {
-        backgroundColor: 'rgba(20, 20, 26, 0.38)',
-        backdropFilter: 'blur(16px) saturate(160%)',
-        WebkitBackdropFilter: 'blur(16px) saturate(160%)',
-        boxShadow: '0 10px 30px -10px rgba(0, 0, 0, 0.45)',
-      }
-    : {
-        backgroundColor: 'rgba(255, 255, 255, 0.88)',
+        backgroundColor: 'rgba(22, 22, 26, 0.72)',
         backdropFilter: 'blur(32px) saturate(180%)',
         WebkitBackdropFilter: 'blur(32px) saturate(180%)',
-        boxShadow: '0 20px 52px -16px rgba(15, 23, 42, 0.18)',
+        boxShadow: '0 -8px 30px -12px rgba(0, 0, 0, 0.45)',
+      }
+    : {
+        backgroundColor: 'rgba(252, 252, 254, 0.76)',
+        backdropFilter: 'blur(32px) saturate(180%)',
+        WebkitBackdropFilter: 'blur(32px) saturate(180%)',
+        boxShadow: '0 -8px 28px -14px rgba(15, 23, 42, 0.14)',
       };
 
   const dockButtonStyle: React.CSSProperties = {
@@ -179,8 +175,11 @@ export const MobileNavDock: React.FC<MobileNavDockProps> = ({
 
   const dockThemeStyle: React.CSSProperties = {
     ...sharedMobileGlass,
-    border: `1px solid ${isDark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(15, 23, 42, 0.08)'}`,
-    borderRadius: '16px',
+    borderTop: `1px solid ${isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.08)'}`,
+    borderLeft: 'none',
+    borderRight: 'none',
+    borderBottom: 'none',
+    borderRadius: 0,
     overflow: 'hidden',
   };
 
@@ -214,12 +213,12 @@ export const MobileNavDock: React.FC<MobileNavDockProps> = ({
           <motion.nav
             key="mobile-dock-expanded"
             aria-label="移动端底部导航栏"
-            initial={{ opacity: 0, y: 18, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 14, scale: 0.96 }}
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 14 }}
             transition={DOCK_TRANSITION}
             style={dockThemeStyle}
-            className="fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] left-3 right-3 z-40 h-[52px] px-2 flex items-center justify-between gap-2 box-border"
+            className="fixed bottom-0 inset-x-0 z-40 min-h-[calc(52px+env(safe-area-inset-bottom,0px))] px-3 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom,0px))] flex items-center justify-between gap-2 box-border"
           >
             {/* Left: Back (when tool selected) + Current Tool Icon & Name or Brand */}
             <div className="flex items-center min-w-0 flex-1 overflow-hidden">
@@ -492,20 +491,6 @@ export const MobileNavDock: React.FC<MobileNavDockProps> = ({
                   <span>capypola.cn</span>
                 </a>
                 <div className="flex items-center gap-1">
-                  {showInstallButton && onInstallClick && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsDrawerOpen(false);
-                        onInstallClick();
-                      }}
-                      className={`px-2.5 h-8 rounded-[8px] text-xs font-medium inline-flex items-center gap-1 ${textSecondary} ${hoverBg}`}
-                      title="安装应用"
-                    >
-                      <Download size={13} strokeWidth={1.85} />
-                      <span>安装</span>
-                    </button>
-                  )}
                   {activeToolId !== null && (
                     <button
                       type="button"

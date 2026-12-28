@@ -486,7 +486,7 @@ const GlassGenerator: React.FC<GlassGeneratorProps> = ({ onBack, isDark, embedde
          {/* Preview Area (Main) - Preserved untouched */}
          <main className="w-full md:flex-1 h-[55%] md:h-full flex flex-col relative overflow-hidden order-1 md:order-2 text-white">
             {/* Tabs */}
-            <div className="flex justify-center mt-4 md:mt-6 mb-2 absolute top-0 left-0 right-0 z-30 pointer-events-none">
+            <div className="flex justify-center mt-[calc(0.85rem+env(safe-area-inset-top,0px))] md:mt-6 mb-2 absolute top-0 left-0 right-0 z-30 pointer-events-none">
                <LiquidSegmented
                  value={activeTab}
                  onChange={setActiveTab}
@@ -517,7 +517,7 @@ const GlassGenerator: React.FC<GlassGeneratorProps> = ({ onBack, isDark, embedde
             className={`w-full md:w-[340px] ${UNIFIED_SETTINGS_WIDTH} box-border h-[45%] md:h-full flex flex-col border-t md:border-t-0 md:border-r ${flatDividerClass(isDark)} overflow-hidden order-2 md:order-1 ${theme.text}`}
             style={glassPanelStyle(isDark)}
          >
-            <div className="flex-1 overflow-y-auto p-4 pb-20 md:p-5 md:pb-5 no-scrollbar">
+            <div className="flex-1 overflow-y-auto p-4 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:p-5 md:pb-5 no-scrollbar">
                <Controls
                   settings={settings}
                   updateSetting={updateSetting}

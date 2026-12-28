@@ -947,7 +947,7 @@ const ImageWatermark: React.FC<ImageWatermarkProps> = ({ onBack, isDark, embedde
                       <input type="file" multiple ref={fileInputRef} className="hidden" onChange={handleImageUpload} accept="image/*" />
                    </div>
                    
-                   <div className="flex-1 overflow-y-auto p-3 space-y-1.5 custom-scrollbar">
+                   <div className="flex-1 overflow-y-auto p-3 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] lg:pb-3 space-y-1.5 custom-scrollbar">
                       {images.length === 0 ? (
                          <div className="h-full flex flex-col items-center justify-center opacity-40 p-4 text-center">
                             <ImageIcon size={28} className="mb-2" />
@@ -982,7 +982,7 @@ const ImageWatermark: React.FC<ImageWatermarkProps> = ({ onBack, isDark, embedde
                 </div>
  
                 <div className={`absolute inset-0 flex flex-col transition-all duration-300 overflow-y-auto custom-scrollbar ${activeTab === 'layers' ? 'opacity-100 z-10 translate-x-0' : 'opacity-0 z-0 translate-x-4 pointer-events-none'}`}>
-                    <div className="p-4 pb-20 md:p-5 lg:pb-5 space-y-4">
+                    <div className="p-4 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:p-5 lg:pb-5 space-y-4">
                     <CollapsibleSection
                       title="图层"
                       isDark={isDark}
@@ -1177,7 +1177,7 @@ const ImageWatermark: React.FC<ImageWatermarkProps> = ({ onBack, isDark, embedde
               className="absolute inset-0 pointer-events-none z-0 overflow-hidden"
               style={glassPreviewStyle(isDark)}
             />
-            <div className="pointer-events-none absolute top-0 inset-x-0 flex items-center justify-between px-2 py-2.5 sm:px-3 lg:px-5 lg:py-3.5 gap-1.5 z-30 bg-transparent border-0">
+            <div className="pointer-events-none absolute top-0 inset-x-0 flex items-center justify-between px-2 pt-[calc(0.625rem+env(safe-area-inset-top,0px))] pb-2.5 sm:px-3 lg:px-5 lg:py-3.5 gap-1.5 z-30 bg-transparent border-0">
               <div
                 className={`pointer-events-auto h-8 inline-flex items-center gap-0 sm:gap-0.5 rounded-[8px] px-1 shrink-0 ${GLASS_FLOATING_BTN_CLASS(isDark)}`}
               >

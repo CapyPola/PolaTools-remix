@@ -583,7 +583,7 @@ const ImageCompressor: React.FC<ImageCompressorProps> = ({ onBack, isDark, embed
             className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col order-2 lg:order-1 border-t lg:border-t-0 lg:border-r ${theme.border} max-h-[48%] lg:max-h-none lg:h-full overflow-y-auto no-scrollbar rounded-none`}
             style={panelStyle}
           >
-            <div className="p-4 pb-20 md:p-5 lg:pb-5 space-y-4">
+            <div className="p-4 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:p-5 lg:pb-5 space-y-4">
               <CollapsibleSection title={`图片队列 · ${images.length}`} isDark={isDark} noDivider>
                 <div className="flex gap-2">
                   <button
@@ -682,7 +682,7 @@ const ImageCompressor: React.FC<ImageCompressorProps> = ({ onBack, isDark, embed
 
           {/* RIGHT: PREVIEW & FILE LIST */}
           <main
-            className={`flex-1 min-h-0 min-w-0 flex flex-col order-1 lg:order-2 p-3 sm:p-4 lg:p-8 rounded-none ${
+            className={`flex-1 min-h-0 min-w-0 flex flex-col order-1 lg:order-2 px-3 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] sm:px-4 sm:pb-4 sm:pt-[calc(1rem+env(safe-area-inset-top,0px))] lg:p-8 rounded-none ${
               images.length === 0 ? 'overflow-hidden' : 'overflow-y-auto mobile-no-scrollbar custom-scrollbar'
             }`}
             style={previewStyle}
