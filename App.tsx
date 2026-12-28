@@ -375,7 +375,7 @@ const App: React.FC = () => {
   useEffect(() => {
     document.documentElement.style.backgroundColor = 'transparent';
     document.body.style.backgroundColor = 'transparent';
-    document.documentElement.style.removeProperty('--ios-blur-fix-bg');
+    document.documentElement.style.setProperty('--ios-blur-fix-bg', isDark ? '#000000' : '#ffffff');
   }, [isDark]);
 
   const handleInstallClick = async () => {
