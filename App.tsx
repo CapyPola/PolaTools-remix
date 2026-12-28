@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { motion } from 'framer-motion';
 import {
   Search,
   X,
@@ -18,7 +18,25 @@ import MobileNavDock from './components/MobileNavDock';
 import PWAInstallModal from './components/PWAInstallModal';
 import { TOOLS_LIST, EXTERNAL_LINKS_LIST, PROFILE_CONFIG } from './constants';
 
-const toolLoaders = {
+type ToolModule = { default: React.ComponentType<{ onBack: () => void; isDark: boolean; embedded?: boolean }> };
+type ToolLoader = () => Promise<ToolModule>;
+
+const loadWithRetry = async (loader: ToolLoader, retries = 2): Promise<ToolModule> => {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await loader();
+    } catch (err) {
+      lastError = err;
+      if (attempt < retries) {
+        await new Promise(resolve => setTimeout(resolve, 350 * (attempt + 1)));
+      }
+    }
+  }
+  throw lastError;
+};
+
+const toolLoaders: Record<string, ToolLoader> = {
   '9': () => import('./components/GlassGenerator'),
   '1': () => import('./components/ImageCompressor'),
   '4': () => import('./components/CssGradientGenerator'),
@@ -33,32 +51,36 @@ const toolLoaders = {
   '10': () => import('./components/CameraExposureCalculator'),
   '13': () => import('./components/AsciiArtist'),
   '14': () => import('./components/HalftonePrinter'),
-} as const;
+};
 
 const prefetchedToolIds = new Set<string>();
 const preloadToolById = (id: string) => {
   if (prefetchedToolIds.has(id)) return;
-  const loader = toolLoaders[id as keyof typeof toolLoaders];
+  const loader = toolLoaders[id];
   if (loader) {
     prefetchedToolIds.add(id);
-    void loader();
+    loadWithRetry(loader, 1).catch(() => {
+      // Allow retrying on subsequent hover/focus or click without throwing an unhandled rejection
+      prefetchedToolIds.delete(id);
+    });
   }
 };
 
-const GlassGenerator = lazy(toolLoaders['9']);
-const ImageCompressor = lazy(toolLoaders['1']);
-const CssGradientGenerator = lazy(toolLoaders['4']);
-const JsonFormatter = lazy(toolLoaders['2']);
-const Base64Converter = lazy(toolLoaders['3']);
-const PolaroidCalculator = lazy(toolLoaders['5']);
-const PolaroidFrameGenerator = lazy(toolLoaders['6']);
-const PolaroidBackgroundGenerator = lazy(toolLoaders['11']);
-const CalendarEditor = lazy(toolLoaders['12']);
-const ImageWatermark = lazy(toolLoaders['7']);
-const FilmReciprocityCalculator = lazy(toolLoaders['8']);
-const CameraExposureCalculator = lazy(toolLoaders['10']);
-const AsciiArtist = lazy(toolLoaders['13']);
-const HalftonePrinter = lazy(toolLoaders['14']);
+const lazyToolCache = new Map<string, React.LazyExoticComponent<ToolModule['default']>>();
+const getLazyTool = (id: string): React.LazyExoticComponent<ToolModule['default']> | null => {
+  const cached = lazyToolCache.get(id);
+  if (cached) return cached;
+  const loader = toolLoaders[id];
+  if (!loader) return null;
+  const comp = lazy(() => loadWithRetry(loader, 2));
+  lazyToolCache.set(id, comp);
+  return comp;
+};
+
+const resetLazyTool = (id: string) => {
+  prefetchedToolIds.delete(id);
+  lazyToolCache.delete(id);
+};
 import { ToolItem } from './types';
 import {
   glassSidebarStyle,
@@ -85,6 +107,69 @@ const ToolReadySignal: React.FC<{ onReady: () => void; children: React.ReactNode
 
   return <>{children}</>;
 };
+
+interface ToolErrorBoundaryProps {
+  toolId: string;
+  isDark: boolean;
+  onRetry: () => void;
+  onReady: () => void;
+  children: React.ReactNode;
+}
+
+interface ToolErrorBoundaryState {
+  hasError: boolean;
+}
+
+class ToolErrorBoundary extends React.Component<ToolErrorBoundaryProps, ToolErrorBoundaryState> {
+  state: ToolErrorBoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): ToolErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  componentDidCatch() {
+    this.props.onReady();
+  }
+
+  handleRetry = () => {
+    this.setState({ hasError: false });
+    this.props.onRetry();
+  };
+
+  render() {
+    if (this.state.hasError) {
+      const { isDark } = this.props;
+      return (
+        <div className="w-full h-full flex items-center justify-center p-6 pt-[calc(1.5rem+env(safe-area-inset-top,0px))]">
+          <div
+            className={`max-w-sm w-full rounded-2xl border p-6 text-center space-y-4 backdrop-blur-2xl ${
+              isDark
+                ? 'bg-[#16161a]/75 border-white/12 text-white'
+                : 'bg-[#fcfcfe]/75 border-black/10 text-[#141416]'
+            }`}
+          >
+            <p className="text-sm font-semibold">工具模块加载失败</p>
+            <p className={`text-xs leading-relaxed ${isDark ? 'text-white/60' : 'text-[#55555e]'}`}>
+              可能是网络波动或服务刚重启导致模块拉取中断，点击重试即可恢复。
+            </p>
+            <button
+              type="button"
+              onClick={this.handleRetry}
+              className={`h-9 px-5 rounded-[10px] text-xs font-semibold transition-colors ${
+                isDark
+                  ? 'bg-[#f4f4f5] hover:bg-white text-[#141416]'
+                  : 'bg-[#141416] hover:bg-[#2a2a30] text-white'
+              }`}
+            >
+              重新加载
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 type RevealPhase = 'loading' | 'reveal-end' | 'switch-start' | 'switch-end' | 'idle';
 
@@ -262,6 +347,7 @@ const App: React.FC = () => {
   // Keep visited tools mounted in memory so switching tools never loses uploads/edits
   const [mountedToolIds, setMountedToolIds] = useState<string[]>([]);
   const [readyToolIds, setReadyToolIds] = useState<Record<string, boolean>>({});
+  const [toolRetryTicks, setToolRetryTicks] = useState<Record<string, number>>({});
   const [sidebarCollapsed, setSidebarCollapsed] = useCachedState<boolean>('shell:sidebarCollapsed', false);
 
   const [isDark, setIsDark] = useState(() => {
@@ -287,9 +373,9 @@ const App: React.FC = () => {
   const [showInstallModal, setShowInstallModal] = useState(false);
 
   useEffect(() => {
-    const fallbackColor = isDark ? '#0f172a' : '#e6e8ee';
-    document.documentElement.style.backgroundColor = fallbackColor;
-    document.body.style.backgroundColor = fallbackColor;
+    document.documentElement.style.backgroundColor = 'transparent';
+    document.body.style.backgroundColor = 'transparent';
+    document.documentElement.style.removeProperty('--ios-blur-fix-bg');
   }, [isDark]);
 
   const handleInstallClick = async () => {
@@ -325,24 +411,22 @@ const App: React.FC = () => {
     setActiveToolId(null);
   };
 
+  const retryToolLoad = useCallback((id: string) => {
+    resetLazyTool(id);
+    setReadyToolIds(prev => {
+      if (!prev[id]) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setToolRetryTicks(prev => ({ ...prev, [id]: (prev[id] || 0) + 1 }));
+  }, []);
+
   const renderToolContentById = (id: string) => {
-    switch (id) {
-      case '9': return <GlassGenerator onBack={handleBack} isDark={isDark} embedded />;
-      case '1': return <ImageCompressor onBack={handleBack} isDark={isDark} embedded />;
-      case '4': return <CssGradientGenerator onBack={handleBack} isDark={isDark} embedded />;
-      case '2': return <JsonFormatter onBack={handleBack} isDark={isDark} embedded />;
-      case '3': return <Base64Converter onBack={handleBack} isDark={isDark} embedded />;
-      case '5': return <PolaroidCalculator onBack={handleBack} isDark={isDark} embedded />;
-      case '6': return <PolaroidFrameGenerator onBack={handleBack} isDark={isDark} embedded />;
-      case '11': return <PolaroidBackgroundGenerator onBack={handleBack} isDark={isDark} embedded />;
-      case '12': return <CalendarEditor onBack={handleBack} isDark={isDark} embedded />;
-      case '7': return <ImageWatermark onBack={handleBack} isDark={isDark} embedded />;
-      case '8': return <FilmReciprocityCalculator onBack={handleBack} isDark={isDark} embedded />;
-      case '10': return <CameraExposureCalculator onBack={handleBack} isDark={isDark} embedded />;
-      case '13': return <AsciiArtist onBack={handleBack} isDark={isDark} embedded />;
-      case '14': return <HalftonePrinter onBack={handleBack} isDark={isDark} embedded />;
-      default: return null;
-    }
+    const LazyTool = getLazyTool(id);
+    if (!LazyTool) return null;
+    const retryTick = toolRetryTicks[id] || 0;
+    return <LazyTool key={`${id}-${retryTick}`} onBack={handleBack} isDark={isDark} embedded />;
   };
 
   const markToolReady = useCallback((id: string) => {
@@ -352,13 +436,22 @@ const App: React.FC = () => {
   const renderToolById = (id: string) => {
     const isActive = activeToolId === id;
     const isReady = Boolean(readyToolIds[id]);
+    const retryTick = toolRetryTicks[id] || 0;
     return (
       <>
-        <Suspense fallback={null}>
-          <ToolReadySignal onReady={() => markToolReady(id)}>
-            {renderToolContentById(id)}
-          </ToolReadySignal>
-        </Suspense>
+        <ToolErrorBoundary
+          key={`eb-${id}-${retryTick}`}
+          toolId={id}
+          isDark={isDark}
+          onRetry={() => retryToolLoad(id)}
+          onReady={() => markToolReady(id)}
+        >
+          <Suspense fallback={null}>
+            <ToolReadySignal onReady={() => markToolReady(id)}>
+              {renderToolContentById(id)}
+            </ToolReadySignal>
+          </Suspense>
+        </ToolErrorBoundary>
         <ToolRevealCurtain isActive={isActive} isReady={isReady} isDark={isDark} />
       </>
     );
@@ -612,18 +705,21 @@ const App: React.FC = () => {
             : 'absolute inset-0 lg:static lg:flex-1 lg:min-w-0 lg:h-full overflow-hidden'
         }
       >
-        {/* Shared Desktop & Mobile Welcome / Home View with smooth return transition */}
-        <AnimatePresence initial={false}>
-          {activeToolId === null && (
-            <motion.div
-              key="shared-home-view"
-              initial={{ opacity: 0, y: 12, scale: 0.985 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -8, scale: 0.99 }}
-              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-              className="relative flex flex-col items-center justify-center min-h-full lg:h-full px-6 pt-[calc(2.5rem+env(safe-area-inset-top,0px))] pb-[calc(6rem+env(safe-area-inset-bottom,0px))] lg:p-10 overscroll-none"
-            >
-              <div className="text-center w-full max-w-3xl space-y-3">
+        {/* Shared Desktop & Mobile Welcome / Home View — keep outer container free of opacity/transform
+            so the frosted install button never sits inside a Backdrop Root */}
+        {activeToolId === null && (
+          <div
+            key="shared-home-view"
+            className="relative flex flex-col items-center justify-center min-h-full lg:h-full px-6 pt-[calc(2.5rem+env(safe-area-inset-top,0px))] pb-[calc(6rem+env(safe-area-inset-bottom,0px))] lg:p-10 overscroll-none"
+          >
+            <div className="text-center w-full max-w-3xl space-y-3">
+              <motion.div
+                key="shared-home-header"
+                initial={{ opacity: 0, y: 12, scale: 0.985 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                className="space-y-3"
+              >
                 <AsciiTitleCanvas
                   text={PROFILE_CONFIG.name}
                   active={activeToolId === null}
@@ -633,29 +729,34 @@ const App: React.FC = () => {
                   <span className="hidden lg:inline">从左侧栏选择工具开始使用，切换功能会自动保留当前操作状态。</span>
                   <span className="lg:hidden">点击右下角「工具」按钮选择功能，切换时会自动保留当前操作状态。</span>
                 </p>
-                {!isInstalled && (
-                  <div className="pt-2 flex justify-center">
-                    <button
-                      type="button"
-                      onClick={handleInstallClick}
-                      className={`h-9 px-4 rounded-[10px] text-xs font-semibold inline-flex items-center gap-2 ${GLASS_FLOATING_BTN_CLASS(isDark)} ${
-                        isDark ? 'text-white' : 'text-[#141416]'
-                      }`}
-                    >
-                      <Download size={14} strokeWidth={2} />
-                      <span>安装应用到桌面</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-              <div className="absolute bottom-[calc(5.5rem+env(safe-area-inset-bottom,0px))] lg:bottom-6 inset-x-0 text-center text-[11px] font-light tracking-wide text-white/55 drop-shadow-sm">
-                <span>© {new Date().getFullYear()} CapyPola · {PROFILE_CONFIG.name}. All rights reserved.</span>
-                <span className="mx-2 opacity-50">·</span>
-                <span>v2.0.1</span>
-              </div>
+              </motion.div>
+              {!isInstalled && (
+                <div className="pt-2 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={handleInstallClick}
+                    className={`h-9 px-4 rounded-[10px] text-xs font-semibold inline-flex items-center gap-2 ${GLASS_FLOATING_BTN_CLASS(isDark)} ${
+                      isDark ? 'text-white' : 'text-[#141416]'
+                    }`}
+                  >
+                    <Download size={14} strokeWidth={2} />
+                    <span>安装应用到桌面</span>
+                  </button>
+                </div>
+              )}
+            </div>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+              className="absolute bottom-[calc(5.5rem+env(safe-area-inset-bottom,0px))] lg:bottom-6 inset-x-0 text-center text-[11px] font-light tracking-wide text-white/55 drop-shadow-sm"
+            >
+              <span>© {new Date().getFullYear()} CapyPola · {PROFILE_CONFIG.name}. All rights reserved.</span>
+              <span className="mx-2 opacity-50">·</span>
+              <span>v2.0.1</span>
             </motion.div>
-          )}
-        </AnimatePresence>
+          </div>
+        )}
 
         {/* Single Persistent Keep-Alive Tool Containers across all viewport sizes */}
         {mountedToolIds.map(id => (

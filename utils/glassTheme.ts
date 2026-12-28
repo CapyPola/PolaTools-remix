@@ -75,13 +75,13 @@ export const glassFloatingBarStyle = (isDark: boolean): CSSProperties => ({
 
 // Frosted glass button / toolbar capsule floating directly over transparent preview areas
 export const glassFloatingBtnStyle = (isDark: boolean): CSSProperties => ({
-  backgroundColor: isDark ? 'rgba(28, 28, 34, 0.50)' : 'rgba(255, 255, 255, 0.56)',
+  backgroundColor: isDark ? 'rgba(28, 28, 34, 0.42)' : 'rgba(255, 255, 255, 0.46)',
   backdropFilter: 'blur(24px) saturate(190%)',
   WebkitBackdropFilter: 'blur(24px) saturate(190%)',
-  border: `1px solid ${isDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(15, 23, 42, 0.10)'}`,
+  border: `1px solid ${isDark ? 'rgba(255, 255, 255, 0.18)' : 'rgba(15, 23, 42, 0.12)'}`,
   boxShadow: isDark
-    ? '0 4px 14px -4px rgba(0, 0, 0, 0.38)'
-    : '0 4px 14px -4px rgba(15, 23, 42, 0.10)',
+    ? '0 4px 16px -4px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.14)'
+    : '0 4px 16px -4px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.55)',
 });
 
 export const GLASS_FLOATING_BTN_CLASS = (isDark: boolean) =>
