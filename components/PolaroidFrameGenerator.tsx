@@ -355,6 +355,7 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
   const [signatureFont, setSignatureFont] = useState('"Pacifico", cursive'); 
   const [signatureColor, setSignatureColor] = useState('#222222');
   const [signatureOpacity, setSignatureOpacity] = useState(0.9);
+  const [signatureOffset, setSignatureOffset] = useState({ x: 0, y: 0 });
   
   // Refs
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -424,7 +425,7 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
     mode: 'preview' | 'download' = 'download'
   ): Promise<{ blob: Blob; ext: 'png' | 'jpg' } | null> => {
     const mobile = isMobileDevice();
-    const OUTPUT_SIZE = mode === 'preview' ? (mobile ? 1440 : 2048) : (mobile ? 3200 : 4096);
+    const OUTPUT_SIZE = mode === 'download' ? 4096 : (mobile ? 1440 : 2048);
 
     if (signatureText && signatureFont) {
         try {
@@ -460,11 +461,8 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
       if (!rawFrameW || !rawFrameH || !rawPhotoW || !rawPhotoH) return null;
 
       // Transparent original mode exports at 2x resolution; blurred mode also scales
-      // the foreground frame up to 2x so photos stay crisp inside high-res exports.
-      const maxFrameSide =
-        bgStyle === 'transparent'
-          ? (mobile ? 3520 : 4800)
-          : (mobile ? 2000 : 3200);
+      // the foreground frame up to 2x so photos stay crisp inside 4096px exports.
+      const maxFrameSide = bgStyle === 'transparent' ? 4800 : 3200;
       const frameScale = Math.min(2, maxFrameSide / Math.max(rawFrameW, rawFrameH));
       const frameW = Math.max(1, Math.round(rawFrameW * frameScale));
       const frameH = Math.max(1, Math.round(rawFrameH * frameScale));
@@ -603,8 +601,8 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
         const bottomOfFrame = fgY + targetH;
         const remainingSpace = OUTPUT_SIZE - bottomOfFrame;
         const centerY = bottomOfFrame + (remainingSpace / 2);
-        const textX = Math.round(OUTPUT_SIZE / 2);
-        const textY = Math.round(centerY);
+        const textX = Math.round(OUTPUT_SIZE / 2 + (signatureOffset.x / 100) * OUTPUT_SIZE);
+        const textY = Math.round(centerY + (signatureOffset.y / 100) * OUTPUT_SIZE);
 
         const textShadowBlur = Math.max(4, computedFontSize * 0.15);
         const pad = Math.ceil(textShadowBlur * 3 + computedFontSize * 0.25);
@@ -1148,6 +1146,45 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
                                     />
                                  </div>
                               </div>
+
+                              <div className={`space-y-3 pt-3 border-t ${theme.border}`}>
+                                 <div className="flex items-center justify-between">
+                                    <span className={`text-[11px] font-semibold opacity-70 ${theme.textMain}`}>偏移设置</span>
+                                    {(signatureOffset.x !== 0 || signatureOffset.y !== 0) && (
+                                       <button
+                                         type="button"
+                                         onClick={() => setSignatureOffset({ x: 0, y: 0 })}
+                                         className={`text-[10px] opacity-65 hover:opacity-100 transition-opacity ${theme.textMain}`}
+                                       >
+                                         重置
+                                       </button>
+                                    )}
+                                 </div>
+                                 <div className="space-y-2">
+                                    <div className={`flex justify-between text-[11px] opacity-65 ${theme.textMain}`}>
+                                      <span>X 轴偏移</span>
+                                      <span className="font-mono">{signatureOffset.x}%</span>
+                                    </div>
+                                    <input
+                                      type="range" min="-50" max="50" step="1"
+                                      value={signatureOffset.x}
+                                      onChange={(e) => setSignatureOffset(prev => ({ ...prev, x: parseInt(e.target.value) }))}
+                                      className={rangeCls}
+                                    />
+                                 </div>
+                                 <div className="space-y-2">
+                                    <div className={`flex justify-between text-[11px] opacity-65 ${theme.textMain}`}>
+                                      <span>Y 轴偏移</span>
+                                      <span className="font-mono">{signatureOffset.y}%</span>
+                                    </div>
+                                    <input
+                                      type="range" min="-50" max="50" step="1"
+                                      value={signatureOffset.y}
+                                      onChange={(e) => setSignatureOffset(prev => ({ ...prev, y: parseInt(e.target.value) }))}
+                                      className={rangeCls}
+                                    />
+                                 </div>
+                              </div>
                            </div>
                         </div>
                      )}
@@ -1215,31 +1252,29 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
                                             blurAmount={blurAmount} 
                                             filter={activeFilter.getFilter(filterIntensity)}
                                         />
-                                        
-                                        {/* Signature Preview Overlay for UI - Added CSS Shadow to match export */}
-                                        {signatureText && (
-                                            <div 
-                                               className="absolute bottom-0 left-0 w-full flex items-center justify-center pointer-events-none z-10 px-4"
-                                               style={{ height: `${(1 - scaleAmount) * 50}%` }}
-                                            >
-                                               <span 
-                                                 className="tracking-wide whitespace-nowrap"
-                                                 style={{ 
-                                                    fontFamily: signatureFont,
-                                                    fontWeight: getSignatureFontWeight(signatureFont),
-                                                    fontSize: `${(signatureSize / 4096) * 100}cqi`,
-                                                    color: signatureColor,
-                                                    opacity: signatureOpacity,
-                                                    // CSS shadow approximation of the native canvas export logic
-                                                    textShadow: '0 4px 12px rgba(0,0,0,0.3)',
-                                                    // Remove vertical shift to match center alignment
-                                                    transform: 'translateY(0)' 
-                                                 }}
-                                               >
-                                                  {signatureText}
-                                               </span>
-                                            </div>
-                                        )}
+                                    </div>
+                                )}
+
+                                {/* Signature Preview Overlay (z-[15] matches export order above frame) */}
+                                {bgStyle === 'blur' && signatureText && (
+                                    <div 
+                                       className="absolute bottom-0 left-0 w-full flex items-center justify-center pointer-events-none z-[15] px-4"
+                                       style={{ height: `${(1 - scaleAmount) * 50}%` }}
+                                    >
+                                       <span 
+                                         className="tracking-wide whitespace-nowrap"
+                                         style={{ 
+                                            fontFamily: signatureFont,
+                                            fontWeight: getSignatureFontWeight(signatureFont),
+                                            fontSize: `${(signatureSize / 4096) * 100}cqi`,
+                                            color: signatureColor,
+                                            opacity: signatureOpacity,
+                                            textShadow: '0 4px 12px rgba(0,0,0,0.3)',
+                                            transform: `translate(${signatureOffset.x}cqi, ${signatureOffset.y}cqi)` 
+                                         }}
+                                       >
+                                          {signatureText}
+                                       </span>
                                     </div>
                                 )}
 
