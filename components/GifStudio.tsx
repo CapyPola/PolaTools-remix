@@ -361,7 +361,11 @@ const GifStudio: React.FC<GifStudioProps> = ({ onBack, isDark, embedded = false 
   twBusyItemIdRef.current = twBusyItemId;
   const twResolveEpochRef = useRef(0);
   const twVideoRef = useRef<HTMLVideoElement>(null);
-  const [twVideoNoCorsIds, setTwVideoNoCorsIds] = useState<Record<string, boolean>>({});
+  const [twDirectBlobMap, setTwDirectBlobMap] = useState<Record<string, string>>({});
+  const twDirectBlobMapRef = useRef<Record<string, string>>({});
+  twDirectBlobMapRef.current = twDirectBlobMap;
+  const [twDirectLoadingId, setTwDirectLoadingId] = useState<string | null>(null);
+  const [twDirectErrorIds, setTwDirectErrorIds] = useState<Record<string, boolean>>({});
 
   // --- Mode 2: Video -> GIF ---
   const [videoFile, setVideoFile] = useState<File | null>(null);
@@ -525,6 +529,9 @@ const GifStudio: React.FC<GifStudioProps> = ({ onBack, isDark, embedded = false 
       Object.values(twResultsMapRef.current).forEach((entry) => {
         if (entry?.url) URL.revokeObjectURL(entry.url);
       });
+      Object.values(twDirectBlobMapRef.current).forEach((url) => {
+        if (url) URL.revokeObjectURL(url);
+      });
       if (videoUrl) URL.revokeObjectURL(videoUrl);
       if (vidResult?.url) URL.revokeObjectURL(vidResult.url);
       if (g2vSourceUrl) URL.revokeObjectURL(g2vSourceUrl);
@@ -553,10 +560,77 @@ const GifStudio: React.FC<GifStudioProps> = ({ onBack, isDark, embedded = false 
   const selectedTwitterItem = tweetData?.items[selectedTweetIdx] || null;
   const twResult = selectedTwitterItem ? twResultsMap[selectedTwitterItem.id] || null : null;
   const twBusy = Boolean(selectedTwitterItem && twBusyItemId === selectedTwitterItem.id);
+  const effectiveTwitterSrc = selectedTwitterItem
+    ? selectedTwitterItem.isDirectSource
+      ? twDirectBlobMap[selectedTwitterItem.id] || ''
+      : selectedTwitterItem.proxyUrl
+    : '';
+  const isTwDirectLoading = Boolean(
+    selectedTwitterItem?.isDirectSource &&
+      !twDirectBlobMap[selectedTwitterItem.id] &&
+      !twDirectErrorIds[selectedTwitterItem.id]
+  );
+
+  useEffect(() => {
+    if (!selectedTwitterItem || !selectedTwitterItem.isDirectSource) return;
+    const itemId = selectedTwitterItem.id;
+    const mp4Url = selectedTwitterItem.mp4Url;
+    if (twDirectBlobMapRef.current[itemId]) return;
+
+    const epoch = twResolveEpochRef.current;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 20000);
+    setTwDirectLoadingId(itemId);
+    setTwDirectErrorIds((prev) => {
+      if (!prev[itemId]) return prev;
+      const next = { ...prev };
+      delete next[itemId];
+      return next;
+    });
+
+    (async () => {
+      try {
+        const resp = await fetch(mp4Url, {
+          mode: 'cors',
+          credentials: 'omit',
+          referrerPolicy: 'no-referrer',
+          signal: controller.signal,
+        });
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status}`);
+        }
+        const blob = await resp.blob();
+        if (controller.signal.aborted || twResolveEpochRef.current !== epoch) return;
+        const blobUrl = URL.createObjectURL(blob);
+        setTwDirectBlobMap((prev) => {
+          const old = prev[itemId];
+          if (old && old !== blobUrl) URL.revokeObjectURL(old);
+          return { ...prev, [itemId]: blobUrl };
+        });
+      } catch (err) {
+        if (controller.signal.aborted && twResolveEpochRef.current !== epoch) return;
+        if (twResolveEpochRef.current !== epoch) return;
+        setTwDirectErrorIds((prev) => ({ ...prev, [itemId]: true }));
+        setNoticeMsg(
+          err instanceof DOMException && err.name === 'AbortError'
+            ? '拉取源视频超时，请确认 VPN 连接稳定后重试。'
+            : '拉取源视频失败，请确认当前设备已开启 VPN 后重试。'
+        );
+      } finally {
+        window.clearTimeout(timer);
+        setTwDirectLoadingId((cur) => (cur === itemId ? null : cur));
+      }
+    })();
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [selectedTwitterItem]);
 
   const generateTwitterGifFromPlayer = useCallback(async () => {
     const video = twVideoRef.current;
-    if (!video || !selectedTwitterItem) return;
+    if (!video || !selectedTwitterItem || !effectiveTwitterSrc) return;
 
     const itemId = selectedTwitterItem.id;
     const epoch = twResolveEpochRef.current;
@@ -645,7 +719,7 @@ const GifStudio: React.FC<GifStudioProps> = ({ onBack, isDark, embedded = false 
         setTwBusyItemId(null);
       }
     }
-  }, [selectedTwitterItem, twFps, twWidth, twSpeed, twPlayback, twDither]);
+  }, [selectedTwitterItem, effectiveTwitterSrc, twFps, twWidth, twSpeed, twPlayback, twDither]);
 
   const handleResolveTweet = async () => {
     const trimmed = tweetInput.trim();
@@ -659,7 +733,14 @@ const GifStudio: React.FC<GifStudioProps> = ({ onBack, isDark, embedded = false 
     setTwProgress(0);
     setNoticeMsg(null);
     setIsResolvingTweet(true);
-    setTwVideoNoCorsIds({});
+    setTwDirectLoadingId(null);
+    setTwDirectErrorIds({});
+    setTwDirectBlobMap((prev) => {
+      Object.values(prev).forEach((url) => {
+        if (url) URL.revokeObjectURL(url);
+      });
+      return {};
+    });
     setTwResultsMap((prev) => {
       Object.values(prev).forEach((entry) => {
         if (entry?.url) URL.revokeObjectURL(entry.url);
@@ -1385,16 +1466,18 @@ const GifStudio: React.FC<GifStudioProps> = ({ onBack, isDark, embedded = false 
                       <button
                         type="button"
                         onClick={() => void generateTwitterGifFromPlayer()}
-                        disabled={!selectedTwitterItem || twBusy}
+                        disabled={!selectedTwitterItem || twBusy || !effectiveTwitterSrc}
                         className={`w-full h-9 rounded-[9px] text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed ${theme.primaryBtn}`}
                       >
-                        {twBusy && <Loader2 size={14} className="animate-spin" />}
+                        {(twBusy || isTwDirectLoading) && <Loader2 size={14} className="animate-spin" />}
                         <span>
                           {twBusy
                             ? `生成中 ${Math.round(twProgress * 100)}%`
-                            : twResult
-                              ? '按当前参数重新生成'
-                              : '转换为真实 GIF'}
+                            : isTwDirectLoading
+                              ? '正在加载源视频...'
+                              : twResult
+                                ? '按当前参数重新生成'
+                                : '转换为真实 GIF'}
                         </span>
                       </button>
                     </div>
@@ -1986,38 +2069,46 @@ const GifStudio: React.FC<GifStudioProps> = ({ onBack, isDark, embedded = false 
                             </span>
                           </div>
                           <div className="relative flex-1 min-h-0 flex items-center justify-center p-2 pt-0 sm:p-3 sm:pt-0 overflow-hidden">
-                            <CleanVideoPlayer
-                              ref={twVideoRef}
-                              key={`${selectedTwitterItem.proxyUrl}-${twVideoNoCorsIds[selectedTwitterItem.id] ? 'nocors' : 'cors'}`}
-                              src={selectedTwitterItem.proxyUrl}
-                              poster={selectedTwitterItem.thumbnailUrl}
-                              crossOrigin={
-                                selectedTwitterItem.isDirectSource && !twVideoNoCorsIds[selectedTwitterItem.id]
-                                  ? 'anonymous'
-                                  : undefined
-                              }
-                              isDark={isDark}
-                              loop
-                              muted
-                              autoPlay
-                              playsInline
-                              onError={() => {
-                                if (
-                                  selectedTwitterItem.isDirectSource &&
-                                  !twVideoNoCorsIds[selectedTwitterItem.id]
-                                ) {
+                            {effectiveTwitterSrc ? (
+                              <CleanVideoPlayer
+                                ref={twVideoRef}
+                                key={effectiveTwitterSrc}
+                                src={effectiveTwitterSrc}
+                                poster={selectedTwitterItem.isDirectSource ? undefined : selectedTwitterItem.thumbnailUrl}
+                                isDark={isDark}
+                                loop
+                                muted
+                                autoPlay
+                                playsInline
+                                onLoadedData={() => {
                                   const id = selectedTwitterItem.id;
-                                  setTwVideoNoCorsIds((prev) => ({ ...prev, [id]: true }));
-                                }
-                              }}
-                              onLoadedData={() => {
-                                const id = selectedTwitterItem.id;
-                                if (twVideoNoCorsIds[id]) return;
-                                if (!twResultsMapRef.current[id] && !twBusyItemIdRef.current) {
-                                  void generateTwitterGifFromPlayer();
-                                }
-                              }}
-                            />
+                                  if (!twResultsMapRef.current[id] && !twBusyItemIdRef.current) {
+                                    void generateTwitterGifFromPlayer();
+                                  }
+                                }}
+                              />
+                            ) : twDirectErrorIds[selectedTwitterItem.id] ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const id = selectedTwitterItem.id;
+                                  setTwDirectErrorIds((prev) => {
+                                    const next = { ...prev };
+                                    delete next[id];
+                                    return next;
+                                  });
+                                  setNoticeMsg(null);
+                                }}
+                                className={`h-8 px-3 rounded-[8px] text-xs font-medium ${theme.btnBg}`}
+                              >
+                                点击重试加载源视频
+                              </button>
+                            ) : (
+                              <div className="flex flex-col items-center gap-2 opacity-75">
+                                <Loader2 size={18} className="animate-spin" />
+                                <span className="text-[11px] sm:text-xs">正在加载源视频...</span>
+                              </div>
+                            )}
                           </div>
                         </div>
 
