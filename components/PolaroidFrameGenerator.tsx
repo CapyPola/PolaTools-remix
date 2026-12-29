@@ -8,12 +8,22 @@ import { GlassSelect } from './GlassSelect';
 import { GlassColorPicker } from './GlassColorPicker';
 import { CollapsibleSection } from './CollapsibleSection';
 import { useCachedState } from '../utils/toolCache';
+import {
+  isRemoteImageUrl,
+  loadImageForCanvas,
+  renderBlurredCoverBuffer,
+} from '../utils/blurCanvas';
+
+// Shared normalized blur factor so card preview, fullscreen preview, and export match 1:1
+const POLAROID_BLUR_RATIO_PER_UNIT = 7 / 4096;
+
+const isMobileDevice = (): boolean =>
+  typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
 
 // --- GLOBAL DECLARATION FOR JSZip ---
 declare global {
   interface Window {
     JSZip: any;
-    StackBlur: any;
   }
 }
 
@@ -121,54 +131,70 @@ const resetCanvas = (c: HTMLCanvasElement, w: number, h: number) => {
     return ctx;
 };
 
-// --- Live Blur Background Component ---
+// --- Live Blur Background Component (uses exact same normalized buffer as export) ---
 const LiveBlurBackground = React.memo(({ src, blurAmount, filter }: { src: string, blurAmount: number, filter: string }) => {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const imgRef = useRef<HTMLImageElement | null>(null);
+    const cleanupRef = useRef<(() => void) | undefined>(undefined);
+
+    const draw = React.useCallback(() => {
+        const canvas = canvasRef.current;
+        const img = imgRef.current;
+        if (!canvas || !img) return;
+
+        const SIZE = 512;
+        const ctx = resetCanvas(canvas, SIZE, SIZE);
+        if (!ctx) return;
+
+        const blurred = renderBlurredCoverBuffer(
+            img,
+            SIZE,
+            SIZE,
+            blurAmount * POLAROID_BLUR_RATIO_PER_UNIT,
+            {
+                bufferMaxDim: SIZE,
+                coverScale: 1.25,
+                filterStr: filter,
+                darkenAlpha: 0.1,
+            }
+        );
+        if (blurred) {
+            ctx.drawImage(blurred, 0, 0, SIZE, SIZE);
+        }
+    }, [blurAmount, filter]);
 
     useEffect(() => {
-        const img = new Image();
-        img.src = src;
-        img.crossOrigin = "anonymous";
-        img.onload = () => {
-            imgRef.current = img;
-            draw();
+        let cancelled = false;
+        if (cleanupRef.current) {
+            cleanupRef.current();
+            cleanupRef.current = undefined;
+        }
+        imgRef.current = null;
+        void loadImageForCanvas(src).then((loaded) => {
+            if (cancelled) {
+                loaded?.cleanup?.();
+                return;
+            }
+            if (loaded) {
+                imgRef.current = loaded.img;
+                cleanupRef.current = loaded.cleanup;
+                draw();
+            }
+        });
+        return () => {
+            cancelled = true;
+            if (cleanupRef.current) {
+                cleanupRef.current();
+                cleanupRef.current = undefined;
+            }
         };
     }, [src]);
 
-    const draw = () => {
-        const canvas = canvasRef.current;
-        const img = imgRef.current;
-        if (!canvas || !img || !window.StackBlur) return;
-
-        const w = 250; 
-        const h = (img.height / img.width) * w;
-        
-        // Use resetCanvas which now includes ultimateClear
-        const ctx = resetCanvas(canvas, w, h);
-        if (!ctx) return;
-
-        // Apply brightness and current photo filter to background as well
-        ctx.filter = `brightness(0.9) ${filter !== 'none' ? filter : ''}`;
-        ctx.drawImage(img, 0, 0, w, h);
-        ctx.filter = 'none'; // Clear filter for StackBlur
-
-        if (blurAmount > 0) {
-            try {
-                // Radius = blurAmount * 0.45
-                const radius = Math.max(1, Math.floor(blurAmount * 0.45));
-                window.StackBlur.canvasRGBA(canvas, 0, 0, w, h, radius);
-            } catch(e) {
-                console.error("StackBlur Preview Error", e);
-            }
-        }
-    };
-
     useEffect(() => {
         draw();
-    }, [blurAmount, filter]);
+    }, [draw]);
 
-    return <canvas ref={canvasRef} className="w-full h-full object-cover scale-[1.25] transition-all duration-300" />;
+    return <canvas ref={canvasRef} className="w-full h-full object-cover block" />;
 });
 
 const CropModal: React.FC<{
@@ -294,6 +320,8 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
   const [filterIntensity, setFilterIntensity] = useCachedState<number>('pframe:filterIntensity', 1.0);
   const [croppingId, setCroppingId] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [busyAction, setBusyAction] = useState<{ id: string; type: 'preview' | 'download' } | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [previewImageSrc, setPreviewImageSrc] = useState<string | null>(null);
   const [isPreviewVisible, setIsPreviewVisible] = useState(false);
   
@@ -374,9 +402,13 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
     }
   };
 
-  // Reusing logic for both Preview and Download to ensure consistency
-  const generatePolaroid = async (img: ImageItem): Promise<Blob | null> => {
-    console.count("GenPolaroid_Run"); // Debug point
+  // Reusing logic for both Preview and Download to ensure 1:1 visual consistency
+  const generatePolaroid = async (
+    img: ImageItem,
+    mode: 'preview' | 'download' = 'download'
+  ): Promise<{ blob: Blob; ext: 'png' | 'jpg' } | null> => {
+    const mobile = isMobileDevice();
+    const OUTPUT_SIZE = mode === 'preview' ? (mobile ? 1440 : 2048) : (mobile ? 2400 : 4096);
 
     if (signatureText && signatureFont) {
         try {
@@ -394,343 +426,338 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
         }
     }
 
-    return new Promise((resolve) => {
+    const [frameLoaded, photoLoaded] = await Promise.all([
+      loadImageForCanvas(selectedFrame),
+      loadImageForCanvas(img.previewUrl),
+    ]);
+
+    try {
+      if (!frameLoaded || !photoLoaded) return null;
+      const frameImg = frameLoaded.img;
+      const photoImg = photoLoaded.img;
+
+      const rawFrameW = frameImg.naturalWidth || frameImg.width;
+      const rawFrameH = frameImg.naturalHeight || frameImg.height;
+      const rawPhotoW = photoImg.naturalWidth || photoImg.width;
+      const rawPhotoH = photoImg.naturalHeight || photoImg.height;
+      if (!rawFrameW || !rawFrameH || !rawPhotoW || !rawPhotoH) return null;
+
+      // Cap intermediate frame canvas on mobile to avoid iOS WebKit canvas memory exhaustion
+      const maxFrameSide = mobile ? 1800 : 2400;
+      const frameScaleDown = Math.min(1, maxFrameSide / Math.max(rawFrameW, rawFrameH));
+      const frameW = Math.max(1, Math.round(rawFrameW * frameScaleDown));
+      const frameH = Math.max(1, Math.round(rawFrameH * frameScaleDown));
+
       const canvas = document.createElement('canvas');
-      const ctx = resetCanvas(canvas, 0, 0); // Init with Ultimate Clear
-      
-      if (!ctx) return resolve(null);
-      
-      const frameImg = new Image();
-      frameImg.crossOrigin = "anonymous";
-      frameImg.src = selectedFrame;
-      frameImg.onload = () => {
-        // FORCE RESET for Frame Canvas (Step 1: Set dims, Step 2: Ultimate Clear)
-        resetCanvas(canvas, frameImg.width, frameImg.height);
+      const ctx = resetCanvas(canvas, frameW, frameH);
+      if (!ctx) return null;
 
-        const photoImg = new Image();
-        photoImg.src = img.previewUrl;
-        photoImg.crossOrigin = "anonymous";
-        photoImg.onload = async () => {
-            let scale, w, h, x, y;
-            const currentFilter = FILTERS.find(f => f.id === activeFilterId) || FILTERS[0];
-            const filterStr = currentFilter.getFilter(filterIntensity);
-            
-            // Photo Positioning logic
-            if (img.croppedBlob) {
-                 scale = (canvas.width / photoImg.width) * 0.92;
-                 w = photoImg.width * scale;
-                 h = photoImg.height * scale;
-                 x = (canvas.width - w) / 2;
-                 y = (canvas.height - h) / 2 - (canvas.height * 0.065);
-            } else {
-                 scale = Math.max(canvas.width / photoImg.width, canvas.height / photoImg.height) * 0.92;
-                 w = photoImg.width * scale;
-                 h = photoImg.height * scale;
-                 x = (canvas.width - w) / 2;
-                 y = (canvas.height - h) / 2;
+      let scale, w, h, x, y;
+      const currentFilter = FILTERS.find(f => f.id === activeFilterId) || FILTERS[0];
+      const filterStr = currentFilter.getFilter(filterIntensity);
+
+      if (img.croppedBlob) {
+        scale = (canvas.width / rawPhotoW) * 0.92;
+        w = rawPhotoW * scale;
+        h = rawPhotoH * scale;
+        x = (canvas.width - w) / 2;
+        y = (canvas.height - h) / 2 - (canvas.height * 0.065);
+      } else {
+        scale = Math.max(canvas.width / rawPhotoW, canvas.height / rawPhotoH) * 0.92;
+        w = rawPhotoW * scale;
+        h = rawPhotoH * scale;
+        x = (canvas.width - w) / 2;
+        y = (canvas.height - h) / 2;
+      }
+
+      // Draw Photo
+      ctx.save();
+      if (filterStr !== 'none' && typeof (ctx as CanvasRenderingContext2D & { filter?: string }).filter === 'string') {
+        ctx.filter = filterStr;
+      }
+      ctx.drawImage(photoImg, x, y, w, h);
+      ctx.restore();
+
+      // Draw Noise
+      if (currentFilter.overlayType === 'noise') {
+        const nw = Math.max(1, Math.round(w));
+        const nh = Math.max(1, Math.round(h));
+        const noiseCanvas = document.createElement('canvas');
+        const nCtx = resetCanvas(noiseCanvas, nw, nh);
+        if (nCtx) {
+          const idata = nCtx.createImageData(nw, nh);
+          const buffer32 = new Uint32Array(idata.data.buffer);
+          for (let i = 0; i < buffer32.length; i++) {
+            if (Math.random() < 0.5) {
+              const val = Math.random() * 255;
+              buffer32[i] = (255 << 24) | (val << 16) | (val << 8) | val;
             }
-            
-            // Draw Photo
-            ctx.save();
-            if (filterStr !== 'none') ctx.filter = filterStr;
-            ctx.drawImage(photoImg, x, y, w, h);
-            ctx.restore();
-            
-            // Draw Noise
-            if (currentFilter.overlayType === 'noise') {
-                const noiseCanvas = document.createElement('canvas');
-                // Use resetCanvas for noise texture to avoid noise accumulation issues
-                const nCtx = resetCanvas(noiseCanvas, w, h);
-                
-                if (nCtx) {
-                    const idata = nCtx.createImageData(w, h);
-                    const buffer32 = new Uint32Array(idata.data.buffer);
-                    for (let i = 0; i < buffer32.length; i++) {
-                        if (Math.random() < 0.5) {
-                            const val = Math.random() * 255;
-                            buffer32[i] = (255 << 24) | (val << 16) | (val << 8) | val;
-                        }
-                    }
-                    nCtx.putImageData(idata, 0, 0);
-                    ctx.save();
-                    ctx.globalCompositeOperation = 'overlay';
-                    ctx.globalAlpha = 0.15 * filterIntensity;
-                    ctx.drawImage(noiseCanvas, x, y, w, h);
-                    ctx.restore();
-                }
-            }
-            
-            // Draw Frame
-            ctx.drawImage(frameImg, 0, 0);
-            
-            // Final Output Composition
-            if (bgStyle === 'transparent') {
-                canvas.toBlob(resolve, 'image/png');
-            } else {
-                const OUTPUT_SIZE = 4096; 
-                const finalCanvas = document.createElement('canvas');
-                // FORCE RESET for Final Canvas (Strict Clear)
-                const finalCtx = resetCanvas(finalCanvas, OUTPUT_SIZE, OUTPUT_SIZE);
+          }
+          nCtx.putImageData(idata, 0, 0);
+          ctx.save();
+          ctx.globalCompositeOperation = 'overlay';
+          ctx.globalAlpha = 0.15 * filterIntensity;
+          ctx.drawImage(noiseCanvas, x, y, w, h);
+          ctx.restore();
+        }
+      }
 
-                if (finalCtx) {
-                    // 1. Draw Blurred Background
-                    const bgScale = Math.max(OUTPUT_SIZE / photoImg.width, OUTPUT_SIZE / photoImg.height) * 1.25;
-                    const bgW = photoImg.width * bgScale;
-                    const bgH = photoImg.height * bgScale;
-                    const bgX = (OUTPUT_SIZE - bgW) / 2;
-                    const bgY = (OUTPUT_SIZE - bgH) / 2;
-                    finalCtx.save();
-                    let filterCss = 'brightness(0.9)';
-                    if (filterStr !== 'none') filterCss += ` ${filterStr}`;
-                    finalCtx.filter = filterCss;
-                    finalCtx.drawImage(photoImg, bgX, bgY, bgW, bgH);
-                    finalCtx.restore(); 
-                    
-                    if (blurAmount > 0 && window.StackBlur) {
-                        try {
-                            const blurRadius = Math.floor(blurAmount * 7);
-                            if (blurRadius > 0) window.StackBlur.canvasRGBA(finalCanvas, 0, 0, OUTPUT_SIZE, OUTPUT_SIZE, blurRadius);
-                        } catch (err) { console.error("StackBlur failed", err); }
-                    }
-                    
-                    // 2. Calculate Card Dimensions
-                    finalCtx.save();
-                    const pRatio = canvas.width / canvas.height;
-                    let targetW, targetH;
-                    if (pRatio < 1) {
-                         targetH = OUTPUT_SIZE * scaleAmount;
-                         targetW = targetH * pRatio;
-                    } else {
-                         targetW = OUTPUT_SIZE * scaleAmount;
-                         targetH = targetW / pRatio;
-                    }
-                    const fgX = (OUTPUT_SIZE - targetW) / 2;
-                    const fgY = (OUTPUT_SIZE - targetH) / 2;
-                    
-                    // 3. Draw Shadow of the Card
-                    finalCtx.shadowColor = `rgba(0, 0, 0, ${shadowOpacity})`;
-                    const shadowScale = OUTPUT_SIZE / 360; 
-                    finalCtx.shadowBlur = shadowBlur * shadowScale;
-                    finalCtx.shadowOffsetX = shadowOffset.x * shadowScale;
-                    finalCtx.shadowOffsetY = shadowOffset.y * shadowScale;
-                    finalCtx.drawImage(canvas, fgX, fgY, targetW, targetH);
-                    finalCtx.restore(); 
-                    
-                    // 4. Draw Signature Text
-                    if (signatureText) {
-                        await document.fonts.ready;
+      // Draw Frame
+      ctx.drawImage(frameImg, 0, 0, frameW, frameH);
 
-                        const fontScale = OUTPUT_SIZE / 4096;
-                        const computedFontSize = Math.floor(signatureSize * fontScale);
-                        const cleanFontName = signatureFont.replace(/"/g, '').split(',')[0].trim();
-                        const fontStr = `bold ${computedFontSize}px "${cleanFontName}"`;
-                        
-                        const bottomOfFrame = fgY + targetH;
-                        const remainingSpace = OUTPUT_SIZE - bottomOfFrame;
-                        const centerY = bottomOfFrame + (remainingSpace / 2);
-                        const visualOffset = 0;
-                        const textX = Math.round(OUTPUT_SIZE / 2);
-                        const textY = Math.round(centerY + visualOffset);
+      // Transparent output
+      if (bgStyle === 'transparent') {
+        const blob = await new Promise<Blob | null>((resolve) => {
+          try {
+            canvas.toBlob(resolve, 'image/png');
+          } catch {
+            resolve(null);
+          }
+        });
+        return blob ? { blob, ext: 'png' } : null;
+      }
 
-                        finalCtx.font = fontStr;
-                        finalCtx.textAlign = "center";
-                        finalCtx.textBaseline = "middle";
-                        const metrics = finalCtx.measureText(signatureText);
-                        
-                        const textShadowBlur = Math.max(4, computedFontSize * 0.15); 
-                        const padding = Math.ceil(computedFontSize + textShadowBlur * 4);
-                        
-                        const stickerW = Math.ceil(metrics.width + padding * 2);
-                        const stickerH = Math.ceil(computedFontSize * 2 + padding * 2);
-                        
-                        // Strict even numbers
-                        const safeStickerW = stickerW % 2 === 0 ? stickerW : stickerW + 1;
-                        const safeStickerH = stickerH % 2 === 0 ? stickerH : stickerH + 1;
-                        
-                        const localCenterX = safeStickerW / 2;
-                        const localCenterY = safeStickerH / 2;
+      // Blurred background square output
+      const finalCanvas = document.createElement('canvas');
+      const finalCtx = resetCanvas(finalCanvas, OUTPUT_SIZE, OUTPUT_SIZE);
+      if (!finalCtx) return null;
 
-                        const dpr = 2; // Point 3: Fixed high DPR
-                        
-                        // Point 1: Create fresh sticker canvas every time to avoid memory reuse issues
-                        const stickerCanvas = document.createElement('canvas');
-                        stickerCanvas.width = safeStickerW * dpr;
-                        stickerCanvas.height = safeStickerH * dpr;
-                        const sCtx = stickerCanvas.getContext('2d');
+      // 1. Draw normalized blurred background (100% identical to LiveBlurBackground)
+      const blurBuf = renderBlurredCoverBuffer(
+        photoImg,
+        OUTPUT_SIZE,
+        OUTPUT_SIZE,
+        blurAmount * POLAROID_BLUR_RATIO_PER_UNIT,
+        {
+          bufferMaxDim: 512,
+          coverScale: 1.25,
+          filterStr,
+          darkenAlpha: 0.1,
+        }
+      );
+      if (blurBuf) {
+        finalCtx.drawImage(blurBuf, 0, 0, OUTPUT_SIZE, OUTPUT_SIZE);
+      } else {
+        finalCtx.fillStyle = '#000000';
+        finalCtx.fillRect(0, 0, OUTPUT_SIZE, OUTPUT_SIZE);
+      }
 
-                        if (sCtx) {
-                            // Strict Clear (though fresh canvas starts clear, this doesn't hurt)
-                            sCtx.setTransform(1, 0, 0, 1, 0, 0);
-                            sCtx.clearRect(0, 0, stickerCanvas.width, stickerCanvas.height);
+      // 2. Calculate Card Dimensions
+      finalCtx.save();
+      const pRatio = canvas.width / canvas.height;
+      let targetW, targetH;
+      if (pRatio < 1) {
+        targetH = OUTPUT_SIZE * scaleAmount;
+        targetW = targetH * pRatio;
+      } else {
+        targetW = OUTPUT_SIZE * scaleAmount;
+        targetH = targetW / pRatio;
+      }
+      const fgX = (OUTPUT_SIZE - targetW) / 2;
+      const fgY = (OUTPUT_SIZE - targetH) / 2;
 
-                            sCtx.save();
-                            sCtx.scale(dpr, dpr);
+      // 3. Draw Shadow of the Card
+      finalCtx.shadowColor = `rgba(0, 0, 0, ${shadowOpacity})`;
+      const shadowScale = OUTPUT_SIZE / 360;
+      finalCtx.shadowBlur = shadowBlur * shadowScale;
+      finalCtx.shadowOffsetX = shadowOffset.x * shadowScale;
+      finalCtx.shadowOffsetY = shadowOffset.y * shadowScale;
+      finalCtx.drawImage(canvas, fgX, fgY, targetW, targetH);
+      finalCtx.restore();
 
-                            sCtx.font = fontStr;
-                            sCtx.textAlign = "center";
-                            sCtx.textBaseline = "middle";
-                            
-                            // BAKE SHADOW INTO THE STICKER
-                            if (shadowOpacity > 0) {
-                                sCtx.shadowColor = `rgba(0, 0, 0, ${shadowOpacity * 0.6})`;
-                                sCtx.shadowBlur = textShadowBlur;
-                                sCtx.shadowOffsetX = 0; 
-                                sCtx.shadowOffsetY = textShadowBlur * 0.2; 
-                            } else {
-                                sCtx.shadowColor = 'transparent';
-                                sCtx.shadowBlur = 0;
-                                sCtx.shadowOffsetX = 0;
-                                sCtx.shadowOffsetY = 0;
-                            }
-                            
-                            sCtx.fillStyle = signatureColor;
-                            sCtx.fillText(signatureText, localCenterX, localCenterY);
-                            
-                            sCtx.restore(); 
+      // 4. Draw Signature Text
+      if (signatureText) {
+        await document.fonts.ready;
 
-                            // Point 2: Wrap composition in RAF to sync with GPU/Screen refresh
-                            requestAnimationFrame(() => {
-                                finalCtx.save();
-                                finalCtx.globalAlpha = signatureOpacity;
-                                // Turn off shadow on main ctx since it's baked into sticker
-                                finalCtx.shadowColor = 'transparent';
-                                finalCtx.shadowBlur = 0;
+        const fontScale = OUTPUT_SIZE / 4096;
+        const computedFontSize = Math.max(12, Math.floor(signatureSize * fontScale));
+        const cleanFontName = signatureFont.replace(/"/g, '').split(',')[0].trim();
+        const fontStr = `bold ${computedFontSize}px "${cleanFontName}"`;
 
-                                // Use integer rounding for sharp composition
-                                const destX = Math.round(textX - localCenterX);
-                                const destY = Math.round(textY - localCenterY);
+        const bottomOfFrame = fgY + targetH;
+        const remainingSpace = OUTPUT_SIZE - bottomOfFrame;
+        const centerY = bottomOfFrame + (remainingSpace / 2);
+        const textX = Math.round(OUTPUT_SIZE / 2);
+        const textY = Math.round(centerY);
 
-                                finalCtx.drawImage(stickerCanvas, 
-                                    0, 0, stickerCanvas.width, stickerCanvas.height, 
-                                    destX, destY, safeStickerW, safeStickerH
-                                );
-                                
-                                finalCtx.restore();
+        finalCtx.font = fontStr;
+        finalCtx.textAlign = "center";
+        finalCtx.textBaseline = "middle";
+        const metrics = finalCtx.measureText(signatureText);
 
-                                // Resolve inside RAF to ensure draw is complete
-                                try { 
-                                    finalCanvas.toBlob((blob) => { resolve(blob); }, 'image/jpeg', 0.95); 
-                                } catch (e) { 
-                                    console.error("Canvas toBlob failed", e); 
-                                    resolve(null); 
-                                }
-                            });
-                            return; // Return early, let RAF resolve
-                        }
-                    }
-                    
-                    try { finalCanvas.toBlob((blob) => { resolve(blob); }, 'image/jpeg', 0.95); } 
-                    catch (e) { console.error("Canvas toBlob failed", e); resolve(null); }
-                } else { resolve(null); }
-            }
-        };
-        photoImg.onerror = () => resolve(null);
-      };
-      frameImg.onerror = () => resolve(null);
-    });
+        const textShadowBlur = Math.max(4, computedFontSize * 0.15);
+        const padding = Math.ceil(computedFontSize + textShadowBlur * 4);
+        const stickerW = Math.ceil(metrics.width + padding * 2);
+        const stickerH = Math.ceil(computedFontSize * 2 + padding * 2);
+        const safeStickerW = stickerW % 2 === 0 ? stickerW : stickerW + 1;
+        const safeStickerH = stickerH % 2 === 0 ? stickerH : stickerH + 1;
+
+        const dpr = mobile ? 1 : 2;
+        const stickerCanvas = document.createElement('canvas');
+        stickerCanvas.width = safeStickerW * dpr;
+        stickerCanvas.height = safeStickerH * dpr;
+        const sCtx = stickerCanvas.getContext('2d');
+
+        if (sCtx) {
+          sCtx.save();
+          sCtx.scale(dpr, dpr);
+          sCtx.font = fontStr;
+          sCtx.textAlign = "center";
+          sCtx.textBaseline = "middle";
+          if (shadowOpacity > 0) {
+            sCtx.shadowColor = `rgba(0, 0, 0, ${shadowOpacity * 0.6})`;
+            sCtx.shadowBlur = textShadowBlur;
+            sCtx.shadowOffsetX = 0;
+            sCtx.shadowOffsetY = textShadowBlur * 0.2;
+          }
+          sCtx.fillStyle = signatureColor;
+          sCtx.fillText(signatureText, safeStickerW / 2, safeStickerH / 2);
+          sCtx.restore();
+
+          finalCtx.save();
+          finalCtx.globalAlpha = signatureOpacity;
+          finalCtx.shadowColor = 'transparent';
+          finalCtx.shadowBlur = 0;
+          finalCtx.drawImage(
+            stickerCanvas,
+            0, 0, stickerCanvas.width, stickerCanvas.height,
+            Math.round(textX - safeStickerW / 2), Math.round(textY - safeStickerH / 2),
+            safeStickerW, safeStickerH
+          );
+          finalCtx.restore();
+        }
+      }
+
+      const blob = await new Promise<Blob | null>((resolve) => {
+        try {
+          finalCanvas.toBlob(resolve, 'image/jpeg', 0.94);
+        } catch {
+          resolve(null);
+        }
+      });
+      return blob ? { blob, ext: 'jpg' } : null;
+    } catch (e) {
+      console.error("Generate Polaroid failed", e);
+      return null;
+    } finally {
+      frameLoaded?.cleanup?.();
+      photoLoaded?.cleanup?.();
+    }
   };
 
   const handlePreview = async (e: React.MouseEvent, img: ImageItem) => {
-      // PREVENT DOUBLE FIRING (TIMESTAMP DEBOUNCE)
       e.preventDefault();
       e.stopPropagation();
-      
+
       const now = Date.now();
-      if (now - lastClickTime.current < 500) {
-          console.log("Ignored double-fire click");
-          return;
-      }
+      if (now - lastClickTime.current < 350) return;
       lastClickTime.current = now;
-      
-      console.log("Handle Preview Clicked");
 
       if (operationLock.current) return;
       operationLock.current = true;
-
+      setNoticeMsg(null);
+      setBusyAction({ id: img.id, type: 'preview' });
       setIsPreviewVisible(false);
+
       try {
-          const blob = await generatePolaroid(img);
-          if (blob) {
-              const url = URL.createObjectURL(blob);
-              setPreviewImageSrc(url);
+          const result = await generatePolaroid(img, 'preview');
+          if (result?.blob) {
+              const url = URL.createObjectURL(result.blob);
+              setPreviewImageSrc((prev) => {
+                if (prev) URL.revokeObjectURL(prev);
+                return url;
+              });
+          } else {
+              setNoticeMsg('预览生成失败，请检查网络连接或稍后重试。');
           }
       } finally {
           operationLock.current = false;
+          setBusyAction(null);
       }
   };
 
   const closePreview = () => {
       setIsPreviewVisible(false);
       setTimeout(() => {
-          if (previewImageSrc) { URL.revokeObjectURL(previewImageSrc); setPreviewImageSrc(null); }
+          setPreviewImageSrc((prev) => {
+            if (prev) URL.revokeObjectURL(prev);
+            return null;
+          });
       }, 300);
   };
 
   const handleDownload = async (e: React.MouseEvent, img: ImageItem) => {
-      // PREVENT DOUBLE FIRING (TIMESTAMP DEBOUNCE)
       e.preventDefault();
       e.stopPropagation();
 
       const now = Date.now();
-      if (now - lastClickTime.current < 500) {
-          console.log("Ignored double-fire click");
-          return;
-      }
+      if (now - lastClickTime.current < 350) return;
       lastClickTime.current = now;
 
       if (operationLock.current) return;
       operationLock.current = true;
+      setNoticeMsg(null);
+      setBusyAction({ id: img.id, type: 'download' });
 
       try {
-          const blob = await generatePolaroid(img);
-          if (blob) {
-              const url = URL.createObjectURL(blob as Blob);
+          const result = await generatePolaroid(img, 'download');
+          if (result?.blob) {
+              const url = URL.createObjectURL(result.blob);
               const a = document.createElement('a');
               a.href = url;
-              a.download = `polaroid_${img.id}.png`;
+              a.download = `polaroid_${img.id}.${result.ext}`;
               document.body.appendChild(a);
               a.click();
               document.body.removeChild(a);
-              URL.revokeObjectURL(url);
+              setTimeout(() => URL.revokeObjectURL(url), 1000);
           } else {
-              alert('生成图片失败。可能是跨域图片限制或内存不足。');
+              setNoticeMsg('生成图片失败，请检查网络或尝试减小图片尺寸后重试。');
           }
       } finally {
           operationLock.current = false;
+          setBusyAction(null);
       }
   };
 
   const handleDownloadAll = async () => {
       if (isProcessing) return;
-      
+
       const now = Date.now();
-      if (now - lastClickTime.current < 500) return;
+      if (now - lastClickTime.current < 350) return;
       lastClickTime.current = now;
 
+      setNoticeMsg(null);
       setIsProcessing(true);
-      if (window.JSZip) {
-          const zip = new window.JSZip();
-          let count = 0;
-          for (const img of images) {
-              const blob = await generatePolaroid(img);
-              if (blob) {
-                  zip.file(`polaroid_${img.originalFile.name.split('.')[0]}_${img.id.substring(0,4)}.png`, blob);
-                  count++;
-              }
-          }
-          if (count > 0) {
-              const content = await zip.generateAsync({ type: 'blob' }) as Blob;
-              const url = URL.createObjectURL(content);
-              const a = document.createElement('a');
-              a.href = url;
-              a.download = 'polaroid_photos.zip';
-              document.body.appendChild(a);
-              a.click();
-              URL.revokeObjectURL(url);
-              document.body.removeChild(a);
-          } else { alert('生成失败：无法创建图片。'); }
-      } else { alert('JSZip library not found.'); }
-      setIsProcessing(false);
+      try {
+        if (window.JSZip) {
+            const zip = new window.JSZip();
+            let count = 0;
+            for (const img of images) {
+                const result = await generatePolaroid(img, 'download');
+                if (result?.blob) {
+                    zip.file(`polaroid_${img.originalFile.name.split('.')[0]}_${img.id.substring(0,4)}.${result.ext}`, result.blob);
+                    count++;
+                }
+            }
+            if (count > 0) {
+                const content = await zip.generateAsync({ type: 'blob' }) as Blob;
+                const url = URL.createObjectURL(content);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'polaroid_photos.zip';
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            } else {
+                setNoticeMsg('生成失败：无法创建图片，请检查网络或重试。');
+            }
+        } else {
+            setNoticeMsg('打包组件尚未加载完成，请稍后重试。');
+        }
+      } finally {
+        setIsProcessing(false);
+      }
   };
 
   return (
@@ -835,7 +862,7 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
                                 onClick={() => setSelectedFrame(frame)}
                                 className={`aspect-[3.5/4.2] rounded-[8px] border-2 overflow-hidden transition-all duration-200 relative group/frame ${selectedFrame === frame ? (isDark ? 'border-[#f4f4f5]' : 'border-[#141416]') : 'border-transparent opacity-70 hover:opacity-100'}`}
                              >
-                                <img src={frame} alt={`Frame ${idx}`} className="w-full h-full object-cover" />
+                                <img src={frame} crossOrigin={isRemoteImageUrl(frame) ? 'anonymous' : undefined} alt={`Frame ${idx}`} className="w-full h-full object-cover" />
                                 {isCustom && (
                                    <div 
                                       onClick={(e) => removeCustomFrame(frame, e)}
@@ -1089,6 +1116,19 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
                    </button>
                  </div>
                )}
+               {noticeMsg && (
+                 <div className={`mx-1 mb-3 lg:mx-8 lg:mt-4 lg:mb-0 px-3.5 py-2.5 rounded-xl text-xs font-medium flex items-center justify-between gap-3 border ${isDark ? 'bg-red-500/15 border-red-400/30 text-red-200' : 'bg-red-500/10 border-red-500/25 text-red-700'}`}>
+                   <span>{noticeMsg}</span>
+                   <button
+                     type="button"
+                     onClick={() => setNoticeMsg(null)}
+                     className="shrink-0 opacity-70 hover:opacity-100 transition-opacity"
+                     aria-label="关闭提示"
+                   >
+                     <X size={14} />
+                   </button>
+                 </div>
+               )}
                <div className="flex-1 flex flex-col lg:px-8 lg:pt-4 lg:pb-8">
                {images.length === 0 ? (
                   <div className={`flex-1 w-full flex flex-col items-center justify-center opacity-40 select-none pointer-events-none min-h-[300px] ${isDark ? 'text-white' : 'text-slate-900'}`}>
@@ -1189,7 +1229,12 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
                                         )}
                                     </div>
                                     {/* Layer 1: Frame */}
-                                    <img src={selectedFrame} alt="Frame" className="absolute inset-0 w-full h-full object-fill z-10 pointer-events-none" />
+                                    <img
+                                      src={selectedFrame}
+                                      alt="Frame"
+                                      crossOrigin={isRemoteImageUrl(selectedFrame) ? 'anonymous' : undefined}
+                                      className="absolute inset-0 w-full h-full object-fill z-10 pointer-events-none"
+                                    />
                                 </div>
                            </div>
 
@@ -1202,13 +1247,25 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
                                  <Crop size={16} /> 裁切 / 调整
                                </button>
                                <div className="flex gap-3">
-                                  <button onClick={(e) => handlePreview(e, img)} className="p-3 rounded-full bg-white/10 text-white hover:bg-white/20 transition-colors border border-white/20" title="预览大图">
-                                     <Eye size={20} />
+                                  <button
+                                    type="button"
+                                    onClick={(e) => handlePreview(e, img)}
+                                    disabled={busyAction?.id === img.id}
+                                    className="p-3 rounded-full bg-white/10 text-white hover:bg-white/20 disabled:opacity-60 transition-colors border border-white/20"
+                                    title="预览大图"
+                                  >
+                                     {busyAction?.id === img.id && busyAction.type === 'preview' ? <Loader2 size={20} className="animate-spin" /> : <Eye size={20} />}
                                   </button>
-                                  <button onClick={(e) => handleDownload(e, img)} className="p-3 rounded-full bg-white/10 text-white hover:bg-white/20 transition-colors border border-white/20" title="下载单张">
-                                     <Download size={20} />
+                                  <button
+                                    type="button"
+                                    onClick={(e) => handleDownload(e, img)}
+                                    disabled={busyAction?.id === img.id}
+                                    className="p-3 rounded-full bg-white/10 text-white hover:bg-white/20 disabled:opacity-60 transition-colors border border-white/20"
+                                    title="下载单张"
+                                  >
+                                     {busyAction?.id === img.id && busyAction.type === 'download' ? <Loader2 size={20} className="animate-spin" /> : <Download size={20} />}
                                   </button>
-                                  <button onClick={() => removeImage(img.id)} className="p-3 rounded-full bg-red-500/20 text-red-400 hover:bg-red-500/40 transition-colors border border-red-500/30" title="删除">
+                                  <button type="button" onClick={() => removeImage(img.id)} className="p-3 rounded-full bg-red-500/20 text-red-400 hover:bg-red-500/40 transition-colors border border-red-500/30" title="删除">
                                      <Trash2 size={20} />
                                   </button>
                                 </div>

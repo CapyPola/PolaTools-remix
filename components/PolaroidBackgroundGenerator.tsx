@@ -6,11 +6,11 @@ import { LiquidSegmented } from './LiquidSegmented';
 import { GlassColorPicker } from './GlassColorPicker';
 import { CollapsibleSection } from './CollapsibleSection';
 import { useCachedState } from '../utils/toolCache';
+import { renderBlurredCoverBuffer } from '../utils/blurCanvas';
 
-// --- GLOBAL DECLARATION FOR StackBlur & JSZip ---
+// --- GLOBAL DECLARATION FOR JSZip ---
 declare global {
   interface Window {
-    StackBlur: any;
     JSZip: any;
   }
 }
@@ -697,43 +697,35 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
 
     ctx.clearRect(0, 0, width, height);
     
-    // Background Drawing
+    // Background Drawing (uses StackBlur / JS fallback so iOS Safari & PWA match desktop)
     if (scatterBgImg) {
-        const scaleFactor = width / 1000;
-        // Blur radius scaling
-        const blurRadius = scatterBgBlur * scaleFactor;
-        
-        // Add margin to avoid white edges when blurring
-        // We scale up the image so the blurred edges are outside the canvas viewport
-        const blurMargin = scatterBgBlur > 0 ? blurRadius * 3 : 0;
-        
-        const targetW = width + (blurMargin * 2);
-        const targetH = height + (blurMargin * 2);
-        const targetRatio = targetW / targetH;
-
-        const imgRatio = scatterBgImg.width / scatterBgImg.height;
-        
-        let drawW, drawH;
-
-        // Calculate dimensions to cover the expanded target area
-        if (imgRatio > targetRatio) {
-            drawH = targetH;
-            drawW = drawH * imgRatio;
-        } else {
-            drawW = targetW;
-            drawH = drawW / imgRatio;
-        }
-
-        // Center the image relative to the CANVAS center
-        const drawX = (width - drawW) / 2;
-        const drawY = (height - drawH) / 2;
-
-        ctx.save();
         if (scatterBgBlur > 0) {
-            ctx.filter = `blur(${blurRadius}px)`;
+            const coverScale = 1 + Math.min(0.45, (scatterBgBlur / 1000) * 6);
+            const blurredBuf = renderBlurredCoverBuffer(
+                scatterBgImg,
+                width,
+                height,
+                (scatterBgBlur * 1.72) / 1000,
+                { bufferMaxDim: 512, coverScale }
+            );
+            if (blurredBuf) {
+                ctx.drawImage(blurredBuf, 0, 0, width, height);
+            }
+        } else {
+            const targetRatio = width / height;
+            const imgRatio = scatterBgImg.width / scatterBgImg.height;
+            let drawW, drawH;
+            if (imgRatio > targetRatio) {
+                drawH = height;
+                drawW = drawH * imgRatio;
+            } else {
+                drawW = width;
+                drawH = drawW / imgRatio;
+            }
+            const drawX = (width - drawW) / 2;
+            const drawY = (height - drawH) / 2;
+            ctx.drawImage(scatterBgImg, drawX, drawY, drawW, drawH);
         }
-        ctx.drawImage(scatterBgImg, drawX, drawY, drawW, drawH);
-        ctx.restore();
     } else {
         // Fallback to Color
         ctx.fillStyle = scatterBgColor;
@@ -795,32 +787,31 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
       const bgHeight = bgSource.height || wpImg.height;
 
       const scaleFactor = width / 1000;
-      const scaledBlur = wpBlur * scaleFactor;
-      
-      const blurMargin = scaledBlur > 0 ? scaledBlur * 3 : 0; 
-      const targetW = width + (blurMargin * 2);
-      const targetH = height + (blurMargin * 2);
-
-      const bgScale = Math.max(targetW / bgWidth, targetH / bgHeight);
-      const drawW = bgWidth * bgScale;
-      const drawH = bgHeight * bgScale;
-      
-      const bgX = (width - drawW) / 2;
-      const bgY = (height - drawH) / 2;
-      
       if (highQuality) {
           ctx.imageSmoothingEnabled = true;
           ctx.imageSmoothingQuality = 'high';
       }
 
-      ctx.save();
       if (wpBlur > 0) {
-          ctx.filter = `blur(${scaledBlur}px)`;
+          const coverScale = 1 + Math.min(0.45, (wpBlur / 1000) * 6);
+          const blurredBuf = renderBlurredCoverBuffer(
+              bgSource,
+              width,
+              height,
+              (wpBlur * 1.72) / 1000,
+              { bufferMaxDim: 512, coverScale }
+          );
+          if (blurredBuf) {
+              ctx.drawImage(blurredBuf, 0, 0, width, height);
+          }
+      } else {
+          const bgScale = Math.max(width / bgWidth, height / bgHeight);
+          const drawW = bgWidth * bgScale;
+          const drawH = bgHeight * bgScale;
+          const bgX = (width - drawW) / 2;
+          const bgY = (height - drawH) / 2;
+          ctx.drawImage(bgSource, bgX, bgY, drawW, drawH);
       }
-      ctx.drawImage(bgSource, bgX, bgY, drawW, drawH);
-      ctx.restore();
-
-      ctx.filter = 'none';
 
       if (wpBgOverlayOp > 0) {
           ctx.fillStyle = wpBgOverlay;

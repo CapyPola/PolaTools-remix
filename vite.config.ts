@@ -59,13 +59,13 @@ export default defineConfig(() => {
               urlPattern: /^https:\/\/bu\.dusays\.com\/.*/i,
               handler: 'CacheFirst',
               options: {
-                cacheName: 'polatools-media-cache',
+                cacheName: 'polatools-media-cache-v2',
                 expiration: {
                   maxEntries: 30,
                   maxAgeSeconds: 60 * 60 * 24 * 30,
                 },
                 cacheableResponse: {
-                  statuses: [0, 200],
+                  statuses: [200],
                 },
               },
             },
