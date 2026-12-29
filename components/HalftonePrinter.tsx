@@ -23,7 +23,6 @@ import {
   glassPanelStyle,
   glassPreviewStyle,
   glassModalStyle,
-  GLASS_FLOATING_BTN_CLASS,
   glassFullscreenBackdropStyle,
   FULLSCREEN_CLOSE_BTN_CLASS,
   fullscreenContentAnimClass,
@@ -2078,13 +2077,13 @@ const HalftonePrinter: React.FC<HalftonePrinterProps> = ({ onBack, isDark, embed
             className="absolute -top-14 bottom-0 inset-x-0 pointer-events-none z-0 overflow-hidden"
             style={glassPreviewStyle(isDark)}
           />
-          {/* Transparent Floating Top Action Bar with Unified h-8 Frosted Glass Buttons */}
+          {/* Unified flat top action bar matching CalendarEditor */}
           <div className="pointer-events-none absolute top-0 inset-x-0 flex items-center justify-between px-2.5 pt-[calc(0.625rem+env(safe-area-inset-top,0px))] pb-2.5 lg:px-5 lg:py-3.5 gap-1.5 z-30 bg-transparent border-0">
             <div className="pointer-events-auto flex items-center gap-1.5 min-w-0">
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className={`h-8 px-2.5 rounded-[8px] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap ${GLASS_FLOATING_BTN_CLASS(isDark)} ${theme.textMain}`}
+                className={`h-8 px-2.5 rounded-[8px] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap ${theme.btnBg}`}
               >
                 <Upload size={13} />
                 <span>{sourceImage ? '导入图片' : '上传图片'}</span>
@@ -2092,7 +2091,7 @@ const HalftonePrinter: React.FC<HalftonePrinterProps> = ({ onBack, isDark, embed
               <button
                 type="button"
                 onClick={() => setIsHistoryModalOpen(true)}
-                className={`h-8 px-2.5 rounded-[8px] text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap ${GLASS_FLOATING_BTN_CLASS(isDark)} ${theme.textMain}`}
+                className={`h-8 px-2.5 rounded-[8px] text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap ${theme.btnBg}`}
                 title="历史上传图片"
               >
                 <History size={13} />
@@ -2106,7 +2105,7 @@ const HalftonePrinter: React.FC<HalftonePrinterProps> = ({ onBack, isDark, embed
               <button
                 type="button"
                 onClick={handleReset}
-                className={`h-8 w-8 sm:w-auto sm:px-2.5 rounded-[8px] text-xs font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap ${GLASS_FLOATING_BTN_CLASS(isDark)} ${theme.textMain}`}
+                className={`h-8 w-8 sm:w-auto sm:px-2.5 rounded-[8px] text-xs font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap ${theme.btnBg}`}
                 title="重置参数"
                 aria-label="重置参数"
               >
@@ -2117,7 +2116,7 @@ const HalftonePrinter: React.FC<HalftonePrinterProps> = ({ onBack, isDark, embed
 
             <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
               <div
-                className={`hidden sm:inline-flex items-center h-8 gap-0.5 rounded-[8px] px-1 ${GLASS_FLOATING_BTN_CLASS(isDark)}`}
+                className={`hidden sm:inline-flex items-center h-8 gap-0.5 rounded-[8px] px-1 ${isDark ? 'bg-white/[0.08] text-white/90' : 'bg-black/[0.055] text-[#141416]'}`}
               >
                 <button
                   type="button"
@@ -2151,7 +2150,7 @@ const HalftonePrinter: React.FC<HalftonePrinterProps> = ({ onBack, isDark, embed
                 type="button"
                 disabled={!sourceImage || webglError}
                 onClick={handleOpenFullPreview}
-                className={`h-8 w-8 sm:w-auto sm:px-2.5 rounded-[8px] text-xs font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap ${GLASS_FLOATING_BTN_CLASS(isDark)} ${theme.textMain}`}
+                className={`h-8 w-8 sm:w-auto sm:px-2.5 rounded-[8px] text-xs font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${theme.btnBg}`}
                 title="全屏预览"
                 aria-label="全屏预览"
               >

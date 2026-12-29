@@ -1,12 +1,17 @@
 
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { Reorder } from 'framer-motion';
 import { ArrowLeft, Upload, Download, RefreshCw, Layout, Trash2, Image as ImageIcon, Palette, Crop, X, Maximize, Sliders, MousePointer2, RotateCw, Loader2 } from 'lucide-react';
 import { glassPanelStyle, glassPreviewStyle, glassHeaderStyle, glassModalStyle, glassFloatingBarStyle, glassFullscreenBackdropStyle, FULLSCREEN_CLOSE_BTN_CLASS, fullscreenContentAnimClass, flatInputClass, flatSurfaceClass, flatSliderClass, flatPrimaryBtnClass, flatDividerClass, UNIFIED_SETTINGS_WIDTH } from '../utils/glassTheme';
 import { LiquidSegmented } from './LiquidSegmented';
 import { GlassColorPicker } from './GlassColorPicker';
 import { CollapsibleSection } from './CollapsibleSection';
+import { MobileDraggableQueue, QUEUE_REORDER_SPRING } from './MobileDraggableQueue';
 import { useCachedState } from '../utils/toolCache';
 import { renderBlurredCoverBuffer } from '../utils/blurCanvas';
+
+const MotionReorderGroup = Reorder.Group as unknown as React.ComponentType<any>;
+const MotionReorderItem = Reorder.Item as unknown as React.ComponentType<any>;
 
 // --- GLOBAL DECLARATION FOR JSZip ---
 declare global {
@@ -418,15 +423,35 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
   const dragStart = useRef({ x: 0, y: 0 });
   const dragTargetStartPos = useRef({ x: 0, y: 0 }); // For scatter dragging
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isMobileQueueOpen, setIsMobileQueueOpen] = useState(true);
+  const [mobileQueueCutPx, setMobileQueueCutPx] = useState(0);
+  const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktopViewport(e.matches);
+    setIsDesktopViewport(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
   
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
   const [isPreviewVisible, setIsPreviewVisible] = useState(false); 
+  const [activeWpLayer, setActiveWpLayer] = useState<0 | 1>(0);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const wpCanvasARef = useRef<HTMLCanvasElement>(null);
+  const wpCanvasBRef = useRef<HTMLCanvasElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scatterBgInputRef = useRef<HTMLInputElement>(null); // Ref for background upload
   const resetAnimationRef = useRef<number | null>(null);
   const scatterAnimationRef = useRef<number | null>(null);
+  const desktopThumbDragHappenedRef = useRef(false);
+  const prevWpIdRef = useRef<string | null>(null);
+  const activeWpLayerRef = useRef<0 | 1>(0);
 
   const activeWpImage = wpImages.find(img => img.id === activeWpId);
   const hasImages = mode === 'scatter' ? scatterImages.length > 0 : wpImages.length > 0;
@@ -456,8 +481,13 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
   // --- HANDLERS ---
 
   const clearImages = () => {
-    setScatterImages([]);
-    setActiveScatterId(null);
+    if (mode === 'scatter') {
+      setScatterImages([]);
+      setActiveScatterId(null);
+    } else {
+      setWpImages([]);
+      setActiveWpId(null);
+    }
   };
 
   const handleScatterShuffle = () => {
@@ -661,13 +691,38 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
       }
   };
 
-  const deleteWpImage = (e: React.MouseEvent, id: string) => {
-      e.stopPropagation();
-      setWpImages(prev => prev.filter(img => img.id !== id));
-      if (activeWpId === id) {
-          setActiveWpId(null);
+  const reorderWpImagesByIds = useCallback((orderedIds: string[]) => {
+      setWpImages(prev => {
+          const map = new Map(prev.map(img => [img.id, img]));
+          const reordered = orderedIds.map(id => map.get(id)).filter((item): item is WallpaperImage => Boolean(item));
+          const missing = prev.filter(img => !orderedIds.includes(img.id));
+          return [...reordered, ...missing];
+      });
+  }, []);
+
+  const reorderScatterImagesByIds = useCallback((orderedIds: string[]) => {
+      setScatterImages(prev => {
+          const map = new Map(prev.map(img => [img.id, img]));
+          const reordered = orderedIds.map(id => map.get(id)).filter((item): item is LoadedImage => Boolean(item));
+          const missing = prev.filter(img => !orderedIds.includes(img.id));
+          return [...reordered, ...missing].map((item, idx) => ({ ...item, zIndex: idx + 1 }));
+      });
+  }, []);
+
+  const removeActiveModeImageById = useCallback((id: string) => {
+      if (mode === 'scatter') {
+          setScatterImages(prev => prev.filter(img => img.id !== id));
+          if (activeScatterId === id) setActiveScatterId(null);
+      } else {
+          setWpImages(prev => {
+              const next = prev.filter(img => img.id !== id);
+              if (activeWpId === id) {
+                  setActiveWpId(next[0]?.id ?? null);
+              }
+              return next;
+          });
       }
-  };
+  }, [mode, activeScatterId, activeWpId]);
 
   const handleBgCropConfirm = (blob: Blob, cropState: BgCropState) => {
       if (croppingBgId) {
@@ -874,42 +929,61 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
   }, [wpSize]);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    
-    canvas.width = previewDims.w;
-    canvas.height = previewDims.h;
-
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    if (hasImages) {
-        if (mode === 'scatter') {
-            // Need to map coordinates from High Res (wpSize) to Preview Res (previewDims)
-            const scaleX = previewDims.w / wpSize.w;
-            const scaleY = previewDims.h / wpSize.h;
-            
-            ctx.save();
-            ctx.scale(scaleX, scaleY);
-            // Draw using logical (High Res) dimensions
-            drawScatter(ctx, wpSize.w, wpSize.h, false);
-            ctx.restore();
-
-        } else {
-            if (activeWpImage) {
-                renderWallpaperToCtx(ctx, previewDims.w, previewDims.h, activeWpImage, false);
-            } else {
-                ctx.clearRect(0, 0, canvas.width, canvas.height);
-            }
-        }
-    } else {
+    if (mode === 'scatter') {
+      prevWpIdRef.current = null;
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      if (canvas.width !== previewDims.w) canvas.width = previewDims.w;
+      if (canvas.height !== previewDims.h) canvas.height = previewDims.h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      if (hasImages) {
+        const scaleX = previewDims.w / wpSize.w;
+        const scaleY = previewDims.h / wpSize.h;
+        ctx.save();
+        ctx.scale(scaleX, scaleY);
+        drawScatter(ctx, wpSize.w, wpSize.h, false);
+        ctx.restore();
+      } else {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
+      return;
     }
 
+    // Wallpaper mode: A/B double-buffered canvas crossfade (zero jitter, zero blank flash)
+    const isSwitchingImage = Boolean(
+      hasImages &&
+      activeWpImage &&
+      prevWpIdRef.current &&
+      prevWpIdRef.current !== activeWpImage.id
+    );
+
+    const targetLayer: 0 | 1 = isSwitchingImage
+      ? (activeWpLayerRef.current === 0 ? 1 : 0)
+      : activeWpLayerRef.current;
+    const targetCanvas = targetLayer === 0 ? wpCanvasARef.current : wpCanvasBRef.current;
+    if (!targetCanvas) return;
+
+    if (targetCanvas.width !== previewDims.w) targetCanvas.width = previewDims.w;
+    if (targetCanvas.height !== previewDims.h) targetCanvas.height = previewDims.h;
+    const ctx = targetCanvas.getContext('2d');
+    if (!ctx) return;
+
+    if (hasImages && activeWpImage) {
+      renderWallpaperToCtx(ctx, previewDims.w, previewDims.h, activeWpImage, false);
+      prevWpIdRef.current = activeWpImage.id;
+      if (isSwitchingImage) {
+        activeWpLayerRef.current = targetLayer;
+        setActiveWpLayer(targetLayer);
+      }
+    } else {
+      ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
+      prevWpIdRef.current = null;
+    }
   }, [
       mode, hasImages,
-      scatterImages, scatterBgColor, scatterScale, scatterBgImg, scatterBgBlur, activeScatterId, // Updated Scatter deps
-      scatterShadow, scatterShadowBlur, scatterShadowX, scatterShadowY, // Added scatter shadow deps
+      scatterImages, scatterBgColor, scatterScale, scatterBgImg, scatterBgBlur, activeScatterId,
+      scatterShadow, scatterShadowBlur, scatterShadowX, scatterShadowY,
       activeWpImage, wpSize, wpBlur, wpScale, 
       wpShadow, wpShadowBlur, wpShadowX, wpShadowY, 
       wpBgOverlay, wpBgOverlayOp, wpRadius, 
@@ -1295,87 +1369,56 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
 
       {/* MAIN CONTENT */}
       <div className="relative z-10 flex flex-1 flex-col lg:flex-row min-h-0 w-full p-0 gap-0">
+           <input type="file" multiple ref={fileInputRef} className="hidden" onChange={handleFileUpload} accept="image/*" />
            
            {/* LEFT SIDEBAR (Controls) */}
            <aside 
-             className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col order-2 lg:order-1 h-[46%] lg:h-full relative overflow-hidden rounded-none border-t lg:border-t-0 lg:border-r ${flatDividerClass(isDark)} transition-all`}
+             className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col order-2 lg:order-1 h-[48%] lg:h-full relative overflow-hidden rounded-none border-t lg:border-t-0 lg:border-r ${flatDividerClass(isDark)} transition-all`}
              style={uiPanelStyle}
            >
+              {/* 模式切换固定在设置区顶部（移动端与桌面端一致） */}
+              <div className={`p-2.5 sm:p-3 lg:px-6 lg:py-4 border-b ${theme.border} shrink-0`}>
+                <LiquidSegmented
+                  isDark={isDark}
+                  fullWidth={true}
+                  size="sm"
+                  value={mode}
+                  onChange={setMode}
+                  options={[
+                    { value: 'wallpaper', label: '单张生成' },
+                    { value: 'scatter', label: '随机散布' },
+                  ]}
+                />
+              </div>
+
               <div className="flex-1 overflow-y-auto p-4 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:p-6 lg:pb-6 space-y-5 no-scrollbar">
-                  {/* 模式切换（100% 宽度） */}
-                  <div className="w-full">
-                    <LiquidSegmented
-                      isDark={isDark}
-                      fullWidth={true}
-                      size="sm"
-                      value={mode}
-                      onChange={setMode}
-                      options={[
-                        { value: 'wallpaper', label: '单张壁纸' },
-                        { value: 'scatter', label: '随机散布' },
-                      ]}
-                    />
+                  {/* 上传图片（仅桌面端设置区显示；移动端直接点击预览区或列表上传） */}
+                  <div className="hidden lg:block">
+                    <CollapsibleSection title="上传图片" isDark={isDark} noDivider>
+                      <div
+                        onClick={() => fileInputRef.current?.click()}
+                        className={`border border-dashed ${isDark ? 'border-white/15 hover:border-white/30' : 'border-black/15 hover:border-black/30'} rounded-[12px] p-4 flex flex-col items-center justify-center text-center cursor-pointer ${theme.btnBg} transition-colors gap-1.5 group`}
+                      >
+                        <div className={`p-2 rounded-full ${isDark ? 'bg-white/[0.08]' : 'bg-black/[0.05]'}`}>
+                          <Upload size={17} strokeWidth={1.75} className={theme.textMain} />
+                        </div>
+                        <div className="flex flex-col">
+                          <span className={`text-xs font-semibold ${theme.textMain}`}>点击添加图片</span>
+                          <span className="text-[10px] opacity-50 mt-0.5">支持 JPG、PNG、WebP 格式</span>
+                        </div>
+                      </div>
+                    </CollapsibleSection>
                   </div>
                   
                   {/* 随机散布模式控制 */}
                   {mode === 'scatter' && (
                       <>
                         <CollapsibleSection
-                          title={`图片列表 (${scatterImages.length})`}
+                          title="输出尺寸"
                           isDark={isDark}
-                          rightExtra={
-                            <button 
-                              type="button"
-                              onClick={() => fileInputRef.current?.click()} 
-                              className={`text-[10px] px-2 py-1 rounded-[7px] ${theme.btnBg} flex items-center gap-1`}
-                            >
-                              <Upload size={10} /> 添加
-                            </button>
-                          }
+                          noDivider
+                          className={isDesktopViewport ? `pt-4 border-t ${theme.border}` : ''}
                         >
-                            <input type="file" multiple ref={fileInputRef} className="hidden" onChange={handleFileUpload} accept="image/*" />
-
-                            <div className="flex flex-col gap-2 max-h-[200px] overflow-y-auto no-scrollbar pr-1">
-                                {scatterImages.length === 0 ? (
-                                    <div 
-                                        onClick={() => fileInputRef.current?.click()}
-                                        className={`border border-dashed ${isDark ? 'border-white/15 hover:border-white/30' : 'border-black/15 hover:border-black/30'} rounded-xl p-6 flex flex-col items-center justify-center text-center cursor-pointer ${theme.btnBg} opacity-70 hover:opacity-100 transition-all`}
-                                    >
-                                        <Upload size={20} className="mb-2 opacity-50" />
-                                        <span className="text-xs">点击上传图片</span>
-                                    </div>
-                                ) : (
-                                    scatterImages.map((img) => (
-                                        <div 
-                                            key={img.id}
-                                            onClick={() => setActiveScatterId(img.id)}
-                                            className={`flex items-center p-2 rounded-[10px] transition-colors cursor-pointer group ${activeScatterId === img.id ? (isDark ? 'bg-white/[0.12] ring-1 ring-white/20' : 'bg-black/[0.08] ring-1 ring-black/15') : `${theme.btnBg} opacity-80 hover:opacity-100`}`}
-                                        >
-                                            <img src={img.src} className="w-10 h-10 rounded-[7px] object-cover bg-black/20 shrink-0" alt="thumb" />
-                                            <div className="flex-1 min-w-0 ml-3 flex flex-col justify-center">
-                                                <p className={`text-xs font-medium truncate ${theme.textMain}`}>{img.name}</p>
-                                                <p className="text-[10px] opacity-50 font-mono">{Math.round(img.width || 0)} x {Math.round(img.height || 0)}</p>
-                                            </div>
-                                            <button 
-                                                onClick={(e) => deleteScatterImage(e, img.id)}
-                                                className={`p-2 rounded-[7px] hover:bg-red-500/20 text-red-400 transition-all opacity-0 group-hover:opacity-100 ${activeScatterId === img.id ? 'opacity-100' : ''}`}
-                                                title="删除"
-                                            >
-                                                <Trash2 size={14} />
-                                            </button>
-                                        </div>
-                                    ))
-                                )}
-                            </div>
-                            
-                            {scatterImages.length > 0 && (
-                                <button onClick={clearImages} className="text-xs text-red-400 hover:text-red-500 flex items-center gap-1 transition-colors ml-auto">
-                                    <Trash2 size={12} /> 清空列表
-                                </button>
-                            )}
-                        </CollapsibleSection>
-
-                        <CollapsibleSection title="输出尺寸" isDark={isDark}>
                             <div className="grid grid-cols-3 gap-2">
                                 {WALLPAPER_SIZES.map((size) => {
                                     const isActive = wpSize.id === size.id;
@@ -1561,55 +1604,11 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                   {mode === 'wallpaper' && (
                       <>
                         <CollapsibleSection
-                          title={`图片列表 (${wpImages.length})`}
+                          title="输出尺寸"
                           isDark={isDark}
-                          rightExtra={
-                            <button 
-                              type="button"
-                              onClick={() => fileInputRef.current?.click()} 
-                              className={`text-[10px] px-2 py-1 rounded-[7px] ${theme.btnBg} flex items-center gap-1`}
-                            >
-                              <Upload size={10} /> 添加
-                            </button>
-                          }
+                          noDivider
+                          className={isDesktopViewport ? `pt-4 border-t ${theme.border}` : ''}
                         >
-                            <input type="file" multiple ref={fileInputRef} className="hidden" onChange={handleFileUpload} accept="image/*" />
-
-                            <div className="flex flex-col gap-2 max-h-[150px] overflow-y-auto no-scrollbar pr-1">
-                                {wpImages.length === 0 ? (
-                                    <div 
-                                        onClick={() => fileInputRef.current?.click()}
-                                        className={`border border-dashed ${isDark ? 'border-white/15 hover:border-white/30' : 'border-black/15 hover:border-black/30'} rounded-xl p-6 flex flex-col items-center justify-center text-center cursor-pointer ${theme.btnBg} opacity-70 hover:opacity-100 transition-all`}
-                                    >
-                                        <Upload size={20} className="mb-2 opacity-50" />
-                                        <span className="text-xs">点击上传图片</span>
-                                    </div>
-                                ) : (
-                                    wpImages.map((img) => (
-                                        <div 
-                                            key={img.id}
-                                            onClick={() => setActiveWpId(img.id)}
-                                            className={`flex items-center p-2 rounded-[10px] transition-colors cursor-pointer group ${activeWpId === img.id ? (isDark ? 'bg-white/[0.12] ring-1 ring-white/20' : 'bg-black/[0.08] ring-1 ring-black/15') : `${theme.btnBg} opacity-80 hover:opacity-100`}`}
-                                        >
-                                            <img src={img.src} className="w-10 h-10 rounded-[7px] object-cover bg-black/20 shrink-0" alt="thumb" />
-                                            <div className="flex-1 min-w-0 ml-3 flex flex-col justify-center">
-                                                <p className={`text-xs font-medium truncate ${theme.textMain}`}>{img.name}</p>
-                                                <p className="text-[10px] opacity-50 font-mono">{img.width} x {img.height}</p>
-                                            </div>
-                                            <button 
-                                                onClick={(e) => deleteWpImage(e, img.id)}
-                                                className={`p-2 rounded-[7px] hover:bg-red-500/20 text-red-400 transition-all opacity-0 group-hover:opacity-100 ${activeWpId === img.id ? 'opacity-100' : ''}`}
-                                                title="删除"
-                                            >
-                                                <Trash2 size={14} />
-                                            </button>
-                                        </div>
-                                    ))
-                                )}
-                            </div>
-                        </CollapsibleSection>
-
-                        <CollapsibleSection title="输出尺寸" isDark={isDark}>
                             <div className="grid grid-cols-3 gap-2">
                                 {WALLPAPER_SIZES.map((size) => {
                                     const isActive = wpSize.id === size.id;
@@ -1752,7 +1751,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
 
            {/* RIGHT PREVIEW (Visual Top on Mobile, Right on Desktop) */}
            <main 
-             className="flex-1 flex flex-col order-1 lg:order-2 min-h-0 min-w-0 relative isolate rounded-none overflow-hidden transition-all items-center"
+             className="flex-1 flex flex-col order-1 lg:order-2 min-h-0 min-w-0 relative rounded-none overflow-hidden transition-all items-center"
              onMouseMove={handleCanvasMouseMove}
              onMouseUp={handleCanvasMouseUp}
              onMouseLeave={handleCanvasMouseUp}
@@ -1763,8 +1762,14 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
            >
                <div
                  aria-hidden="true"
-                 className="absolute -top-14 bottom-0 inset-x-0 pointer-events-none z-0 overflow-hidden"
-                 style={glassPreviewStyle(isDark)}
+                 className="absolute -top-14 inset-x-0 pointer-events-none z-0 overflow-hidden"
+                 style={{
+                   ...glassPreviewStyle(isDark),
+                   bottom:
+                     !isDesktopViewport && hasImages && isMobileQueueOpen
+                       ? `${mobileQueueCutPx}px`
+                       : '0px',
+                 }}
                />
                {/* Action Button */}
                {embedded && (
@@ -1782,7 +1787,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                )}
 
                {/* Content Area */}
-               <div className={`flex-1 w-full h-full relative z-10 flex items-center justify-center px-2.5 pb-2.5 sm:px-4 sm:pb-4 lg:p-12 ${
+               <div className={`flex-1 w-full min-h-0 relative z-10 flex items-center justify-center px-2.5 pb-2.5 sm:px-4 sm:pb-4 lg:p-8 ${
                  hasImages ? 'pt-[calc(3.25rem+env(safe-area-inset-top,0px))]' : 'pt-[calc(0.625rem+env(safe-area-inset-top,0px))]'
                }`}>
                    {hasImages ? (
@@ -1800,11 +1805,27 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                                   }}
                                   onMouseDown={handleCanvasMouseDown}
                                >
-                                  <canvas 
-                                     ref={canvasRef}
-                                     width={previewDims.w}
-                                     height={previewDims.h}
-                                     className="w-full h-full object-contain bg-white block"
+                                  <canvas
+                                    ref={(node) => {
+                                      wpCanvasARef.current = node;
+                                      if (activeWpLayer === 0) canvasRef.current = node;
+                                    }}
+                                    width={previewDims.w}
+                                    height={previewDims.h}
+                                    className={`w-full h-full object-contain bg-white block transition-opacity duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                                      activeWpLayer === 0 ? 'opacity-100 relative z-[2]' : 'opacity-0 absolute inset-0 z-[1] pointer-events-none'
+                                    }`}
+                                  />
+                                  <canvas
+                                    ref={(node) => {
+                                      wpCanvasBRef.current = node;
+                                      if (activeWpLayer === 1) canvasRef.current = node;
+                                    }}
+                                    width={previewDims.w}
+                                    height={previewDims.h}
+                                    className={`w-full h-full object-contain bg-white block transition-opacity duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                                      activeWpLayer === 1 ? 'opacity-100 relative z-[2]' : 'opacity-0 absolute inset-0 z-[1] pointer-events-none'
+                                    }`}
                                   />
                                   
                                   {/* Overlay Controls */}
@@ -1904,13 +1925,157 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                            </div>
                        )
                    ) : (
-                       <div className={`flex flex-col items-center justify-center h-full pb-20 md:pb-0 ${isDark ? 'text-white/30' : 'text-slate-400'}`}>
-                           <Layout size={64} className="mb-4 opacity-50" strokeWidth={1} />
-                           <p className="text-sm font-medium">请在左侧添加图片以生成预览</p>
-                           <p className="text-xs opacity-60 mt-1">支持拖拽或点击上传</p>
+                       <div
+                         onClick={() => fileInputRef.current?.click()}
+                         className={`flex flex-col items-center justify-center h-full cursor-pointer select-none opacity-45 hover:opacity-70 transition-opacity ${isDark ? 'text-white' : 'text-slate-900'}`}
+                       >
+                           <Layout size={64} className="mb-4" strokeWidth={1} />
+                           <p className="text-sm font-medium">点击上传图片以生成预览</p>
+                           <p className="text-xs opacity-65 mt-1">支持多图批量添加</p>
                        </div>
                    )}
                </div>
+
+               {/* Desktop fixed bottom thumbnail strip (matches CalendarEditor) */}
+               {hasImages && (() => {
+                 const desktopItems =
+                   mode === 'scatter'
+                     ? scatterImages.map((img) => ({ id: img.id, src: img.src, name: img.name }))
+                     : wpImages.map((img) => ({ id: img.id, src: img.src, name: img.name }));
+                 const activeDesktopId = mode === 'scatter' ? activeScatterId : activeWpId;
+                 return (
+                   <div className={`hidden lg:flex relative z-10 w-full pl-4 pr-3 py-2.5 border-t ${theme.border} items-center gap-0 shrink-0 overflow-hidden`}>
+                     <div className="flex-1 min-w-0 flex items-center gap-2 overflow-x-auto no-scrollbar pr-3">
+                       <MotionReorderGroup
+                         axis="x"
+                         values={desktopItems.map((img) => img.id)}
+                         onReorder={mode === 'scatter' ? reorderScatterImagesByIds : reorderWpImagesByIds}
+                         className="flex items-center gap-2 list-none m-0 p-0"
+                       >
+                         {desktopItems.map((img, idx) => (
+                           <MotionReorderItem
+                             key={img.id}
+                             value={img.id}
+                             layout="position"
+                             transition={QUEUE_REORDER_SPRING}
+                             whileDrag={{
+                               scale: 1.07,
+                               y: -2,
+                               boxShadow: '0 10px 24px -4px rgba(0, 0, 0, 0.42)',
+                               zIndex: 30,
+                             }}
+                             whileHover={{ scale: 1.03 }}
+                             whileTap={{ scale: 0.97 }}
+                             onDragStart={() => {
+                               desktopThumbDragHappenedRef.current = false;
+                             }}
+                             onDrag={() => {
+                               desktopThumbDragHappenedRef.current = true;
+                             }}
+                             onDragEnd={() => {
+                               setTimeout(() => {
+                                 desktopThumbDragHappenedRef.current = false;
+                               }, 60);
+                             }}
+                             onClick={() => {
+                               if (desktopThumbDragHappenedRef.current) return;
+                               if (mode === 'scatter') setActiveScatterId(img.id);
+                               else setActiveWpId(img.id);
+                             }}
+                             className={`group/thumb relative shrink-0 w-12 h-12 rounded-[8px] overflow-hidden border-2 cursor-grab active:cursor-grabbing select-none transition-colors ${
+                               activeDesktopId === img.id
+                                 ? isDark
+                                   ? 'border-white shadow-md'
+                                   : 'border-[#141416] shadow-md'
+                                 : 'border-transparent opacity-70 hover:opacity-100'
+                             }`}
+                             title={`${img.name}（可拖拽调换顺序）`}
+                           >
+                             <img
+                               src={img.src}
+                               alt={img.name}
+                               decoding="async"
+                               draggable={false}
+                               className="w-full h-full object-cover pointer-events-none"
+                             />
+                             <span className="pointer-events-none absolute top-0.5 left-0.5 bg-black/65 text-white text-[8px] font-bold font-mono leading-none px-1 py-0.5 rounded-[4px]">
+                               {idx + 1}
+                             </span>
+                             <button
+                               type="button"
+                               onPointerDown={(e) => e.stopPropagation()}
+                               onClick={(e) => {
+                                 e.stopPropagation();
+                                 removeActiveModeImageById(img.id);
+                               }}
+                               className="absolute top-0.5 right-0.5 w-4 h-4 rounded-[4px] bg-black/70 text-white flex items-center justify-center opacity-0 group-hover/thumb:opacity-100 hover:bg-red-500 transition-all"
+                               title="移除"
+                               aria-label="移除"
+                             >
+                               <X size={10} />
+                             </button>
+                           </MotionReorderItem>
+                         ))}
+                       </MotionReorderGroup>
+                     </div>
+                     <div className={`relative z-20 shrink-0 flex items-center gap-2 pl-2.5 border-l ${theme.border}`}>
+                       <button
+                         type="button"
+                         onClick={() => fileInputRef.current?.click()}
+                         className={`shrink-0 w-12 h-12 rounded-[8px] border border-dashed ${theme.border} ${theme.btnBg} flex items-center justify-center opacity-80 hover:opacity-100 transition-opacity`}
+                         title="继续添加图片"
+                         aria-label="继续添加图片"
+                       >
+                         <Upload size={16} />
+                       </button>
+                       <button
+                         type="button"
+                         onClick={clearImages}
+                         className="shrink-0 h-12 px-3 rounded-[8px] text-[11px] font-medium text-red-400 hover:bg-red-500/15 inline-flex items-center justify-center gap-1 transition-colors"
+                         title="清空列表"
+                       >
+                         <Trash2 size={12} />
+                         <span>清空</span>
+                       </button>
+                     </div>
+                   </div>
+                 );
+               })()}
+
+               {/* Mobile CalendarEditor-style collapsible horizontal thumbnail list (overlays preview) */}
+               {hasImages && (
+                 <MobileDraggableQueue
+                   items={
+                     mode === 'scatter'
+                       ? scatterImages.map((img, idx) => ({
+                           id: img.id,
+                           thumbSrc: img.src,
+                           name: img.name,
+                           badgeText: String(idx + 1),
+                         }))
+                       : wpImages.map((img, idx) => ({
+                           id: img.id,
+                           thumbSrc: img.src,
+                           name: img.name,
+                           badgeText: String(idx + 1),
+                         }))
+                   }
+                   activeId={mode === 'scatter' ? activeScatterId : activeWpId}
+                   onSelect={(id) => {
+                     if (mode === 'scatter') setActiveScatterId(id);
+                     else setActiveWpId(id);
+                   }}
+                   onReorderIds={mode === 'scatter' ? reorderScatterImagesByIds : reorderWpImagesByIds}
+                   onUploadClick={() => fileInputRef.current?.click()}
+                   onRemoveId={removeActiveModeImageById}
+                   isOpen={isMobileQueueOpen}
+                   onToggleOpen={setIsMobileQueueOpen}
+                   onHeightChange={setMobileQueueCutPx}
+                   isDark={isDark}
+                   imageFit="cover"
+                   panelStyle={uiPanelStyle}
+                 />
+               )}
            </main>
 
       </div>

@@ -51,6 +51,8 @@ const toolLoaders: Record<string, ToolLoader> = {
   '10': () => import('./components/CameraExposureCalculator'),
   '13': () => import('./components/AsciiArtist'),
   '14': () => import('./components/HalftonePrinter'),
+  '15': () => import('./components/ImageConverter'),
+  '16': () => import('./components/GifStudio'),
 };
 
 const prefetchedToolIds = new Set<string>();
@@ -87,7 +89,6 @@ import {
   glassInputStyle,
   glassButtonStyle,
   glassNavActiveStyle,
-  GLASS_FLOATING_BTN_CLASS,
 } from './utils/glassTheme';
 import { useCachedState } from './utils/toolCache';
 import { usePWAInstall } from './utils/usePWAInstall';
@@ -749,8 +750,8 @@ const App: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleInstallClick}
-                    className={`h-9 px-4 rounded-[10px] text-xs font-semibold inline-flex items-center gap-2 ${GLASS_FLOATING_BTN_CLASS(isDark)} ${
-                      isDark ? 'text-white' : 'text-[#141416]'
+                    className={`h-9 px-4 rounded-[10px] text-xs font-semibold inline-flex items-center gap-2 backdrop-blur-md border-0 shadow-none transition-colors text-white ${
+                      isDark ? 'bg-white/[0.10] hover:bg-white/[0.16]' : 'bg-white/[0.16] hover:bg-white/[0.24]'
                     }`}
                   >
                     <Download size={14} strokeWidth={2} />

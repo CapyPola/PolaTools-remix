@@ -2772,6 +2772,28 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
   }, [isMobileQueueOpen, activeImageId, stopMobileDragSession]);
 
   useEffect(() => {
+    if (!isMobileQueueOpen || isDesktopViewport) return;
+    if (typeof window === 'undefined') return;
+    const handleOutsidePointerDown = (ev: PointerEvent) => {
+      if (window.innerWidth >= 1024) return;
+      if (mobileDragSessionRef.current?.active) return;
+      const target = ev.target as HTMLElement | null;
+      if (!target) return;
+      const drawerEl = mobileQueueDrawerRef.current;
+      if (drawerEl && drawerEl.contains(target)) return;
+      if (target.closest('[data-mobile-queue-toggle="true"]')) return;
+      if (target.closest('[role="dialog"], [role="listbox"], button, a, input, select, textarea, label, [role="slider"]')) {
+        return;
+      }
+      setIsMobileQueueOpen(false);
+    };
+    document.addEventListener('pointerdown', handleOutsidePointerDown);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutsidePointerDown);
+    };
+  }, [isMobileQueueOpen, isDesktopViewport]);
+
+  useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
     const mq = window.matchMedia('(min-width: 1024px)');
     const onChange = (e: MediaQueryListEvent) => setIsDesktopViewport(e.matches);
@@ -8724,66 +8746,70 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           {images.length > 0 && (
             <>
               {/* Desktop fixed bottom thumbnail strip */}
-              <div className={`hidden lg:flex relative z-10 w-full px-4 py-2.5 border-t ${theme.border} items-center gap-2 overflow-x-auto no-scrollbar shrink-0`}>
-                <MotionReorderGroup
-                  axis="x"
-                  values={images.map(img => img.id)}
-                  onReorder={reorderImagesByIds}
-                  className="flex items-center gap-2 list-none m-0 p-0"
-                >
-                  {images.map((img, idx) => (
-                    <MotionReorderItem
-                      key={img.id}
-                      value={img.id}
-                      layout="position"
-                      transition={{ type: 'spring', stiffness: 340, damping: 33, mass: 0.85 }}
-                      whileDrag={{
-                        scale: 1.07,
-                        y: -2,
-                        boxShadow: '0 10px 24px -4px rgba(0, 0, 0, 0.42)',
-                        zIndex: 30,
-                      }}
-                      whileHover={{ scale: 1.03 }}
-                      whileTap={{ scale: 0.97 }}
-                      onDragStart={() => {
-                        thumbDragHappenedRef.current = false;
-                      }}
-                      onDrag={() => {
-                        thumbDragHappenedRef.current = true;
-                      }}
-                      onDragEnd={() => {
-                        setTimeout(() => {
+              <div className={`hidden lg:flex relative z-10 w-full px-4 py-2.5 border-t ${theme.border} items-center gap-2 shrink-0`}>
+                <div className="flex-1 min-w-0 flex items-center gap-2 overflow-x-auto no-scrollbar pr-1">
+                  <MotionReorderGroup
+                    axis="x"
+                    values={images.map(img => img.id)}
+                    onReorder={reorderImagesByIds}
+                    className="flex items-center gap-2 list-none m-0 p-0"
+                  >
+                    {images.map((img, idx) => (
+                      <MotionReorderItem
+                        key={img.id}
+                        value={img.id}
+                        layout="position"
+                        transition={{ type: 'spring', stiffness: 340, damping: 33, mass: 0.85 }}
+                        whileDrag={{
+                          scale: 1.07,
+                          y: -2,
+                          boxShadow: '0 10px 24px -4px rgba(0, 0, 0, 0.42)',
+                          zIndex: 30,
+                        }}
+                        whileHover={{ scale: 1.03 }}
+                        whileTap={{ scale: 0.97 }}
+                        onDragStart={() => {
                           thumbDragHappenedRef.current = false;
-                        }, 60);
-                      }}
-                      onClick={() => {
-                        if (thumbDragHappenedRef.current) return;
-                        setActiveImageId(img.id);
-                      }}
-                      className={`relative shrink-0 w-12 h-12 rounded-[8px] overflow-hidden border-2 cursor-grab active:cursor-grabbing select-none transition-colors ${
-                        activeImageId === img.id
-                          ? (isDark ? 'border-white shadow-md' : 'border-[#141416] shadow-md')
-                          : 'border-transparent opacity-70 hover:opacity-100'
-                      }`}
-                      title={`${img.name}（可拖拽调换顺序）`}
-                    >
-                      <img src={img.thumbSrc} alt={img.name} decoding="async" draggable={false} className="w-full h-full object-cover pointer-events-none" />
-                      <span className="pointer-events-none absolute top-0.5 left-0.5 bg-black/65 text-white text-[8px] font-bold font-mono leading-none px-1 py-0.5 rounded-[4px]">
-                        {idx + 1}
-                      </span>
-                      <span className="pointer-events-none absolute bottom-0 inset-x-0 bg-black/65 text-white text-[9px] font-bold font-mono leading-tight py-0.5 text-center">
-                        {calendarMode === 'daily' ? `${img.month}/${img.day}` : img.isCover ? '封面' : `${img.month}月`}{sideSuffix}
-                      </span>
-                    </MotionReorderItem>
-                  ))}
-                </MotionReorderGroup>
-                <button
-                  onClick={() => fileInputRef.current?.click()}
-                  className={`shrink-0 w-12 h-12 rounded-lg border border-dashed ${theme.border} ${theme.btnBg} flex items-center justify-center opacity-70 hover:opacity-100`}
-                  title="继续添加图片"
-                >
-                  <Upload size={16} />
-                </button>
+                        }}
+                        onDrag={() => {
+                          thumbDragHappenedRef.current = true;
+                        }}
+                        onDragEnd={() => {
+                          setTimeout(() => {
+                            thumbDragHappenedRef.current = false;
+                          }, 60);
+                        }}
+                        onClick={() => {
+                          if (thumbDragHappenedRef.current) return;
+                          setActiveImageId(img.id);
+                        }}
+                        className={`relative shrink-0 w-12 h-12 rounded-[8px] overflow-hidden border-2 cursor-grab active:cursor-grabbing select-none transition-colors ${
+                          activeImageId === img.id
+                            ? (isDark ? 'border-white shadow-md' : 'border-[#141416] shadow-md')
+                            : 'border-transparent opacity-70 hover:opacity-100'
+                        }`}
+                        title={`${img.name}（可拖拽调换顺序）`}
+                      >
+                        <img src={img.thumbSrc} alt={img.name} decoding="async" draggable={false} className="w-full h-full object-cover pointer-events-none" />
+                        <span className="pointer-events-none absolute top-0.5 left-0.5 bg-black/65 text-white text-[8px] font-bold font-mono leading-none px-1 py-0.5 rounded-[4px]">
+                          {idx + 1}
+                        </span>
+                        <span className="pointer-events-none absolute bottom-0 inset-x-0 bg-black/65 text-white text-[9px] font-bold font-mono leading-tight py-0.5 text-center">
+                          {calendarMode === 'daily' ? `${img.month}/${img.day}` : img.isCover ? '封面' : `${img.month}月`}{sideSuffix}
+                        </span>
+                      </MotionReorderItem>
+                    ))}
+                  </MotionReorderGroup>
+                </div>
+                <div className={`relative z-20 shrink-0 flex items-center pl-2.5 border-l ${theme.border}`}>
+                  <button
+                    onClick={() => fileInputRef.current?.click()}
+                    className={`shrink-0 w-12 h-12 rounded-lg border border-dashed ${theme.border} ${theme.btnBg} flex items-center justify-center opacity-80 hover:opacity-100`}
+                    title="继续添加图片"
+                  >
+                    <Upload size={16} />
+                  </button>
+                </div>
               </div>
 
               {/* Mobile docked floating thumbnail queue overlay (flush bottom, page-matched panel style, horizontal scroll + fluid drag reorder) */}
@@ -8828,82 +8854,86 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
                           <ChevronDown size={13} />
                         </button>
                       </div>
-                      <div
-                        ref={mobileQueueScrollRef}
-                        onWheel={(e) => {
-                          const el = mobileQueueScrollRef.current;
-                          if (!el || el.scrollWidth <= el.clientWidth) return;
-                          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-                            el.scrollLeft += e.deltaY;
-                          }
-                        }}
-                        style={{
-                          WebkitOverflowScrolling: 'touch',
-                          touchAction: mobileDragId ? 'none' : 'pan-x',
-                        }}
-                        className="w-full min-w-0 overflow-x-auto overflow-y-hidden no-scrollbar px-2.5 py-2 flex items-center gap-2 select-none"
-                      >
-                        {images.map((img, idx) => {
-                          const isDraggingThis = mobileDragId === img.id;
-                          return (
-                            <motion.div
-                              key={img.id}
-                              ref={(node) => {
-                                if (node) {
-                                  mobileThumbElsRef.current.set(img.id, node);
-                                } else {
-                                  mobileThumbElsRef.current.delete(img.id);
-                                }
-                              }}
-                              layout="position"
-                              transition={VAULT_REORDER_SPRING}
-                              onPointerDown={(e) => handleMobileThumbPointerDown(e, img.id)}
-                              onClick={() => {
-                                if (mobileThumbDragHappenedRef.current) return;
-                                setActiveImageId(img.id);
-                              }}
-                              className={`relative shrink-0 w-12 h-12 rounded-[8px] overflow-hidden border-2 cursor-grab active:cursor-grabbing select-none transition-[border-color,opacity,transform] ${
-                                isDraggingThis
-                                  ? 'opacity-25 scale-95 border-dashed border-current'
-                                  : activeImageId === img.id
-                                    ? (isDark ? 'border-white shadow-md' : 'border-[#141416] shadow-md')
-                                    : 'border-transparent opacity-75'
-                              }`}
-                              title={`${img.name}（长按或拖动可调换顺序）`}
-                              role="button"
-                              tabIndex={0}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' || e.key === ' ') {
-                                  e.preventDefault();
-                                  setActiveImageId(img.id);
-                                }
-                              }}
-                            >
-                              <img
-                                src={img.thumbSrc}
-                                alt={img.name}
-                                decoding="async"
-                                draggable={false}
-                                className="w-full h-full object-cover pointer-events-none select-none"
-                              />
-                              <span className="pointer-events-none absolute top-0.5 left-0.5 bg-black/65 text-white text-[8px] font-bold font-mono leading-none px-1 py-0.5 rounded-[4px]">
-                                {idx + 1}
-                              </span>
-                              <span className="pointer-events-none absolute bottom-0 inset-x-0 bg-black/65 text-white text-[9px] font-bold font-mono leading-tight py-0.5 text-center">
-                                {calendarMode === 'daily' ? `${img.month}/${img.day}` : img.isCover ? '封面' : `${img.month}月`}{sideSuffix}
-                              </span>
-                            </motion.div>
-                          );
-                        })}
-                        <button
-                          type="button"
-                          onClick={() => fileInputRef.current?.click()}
-                          className={`shrink-0 w-12 h-12 rounded-[8px] border border-dashed ${theme.border} ${theme.btnBg} flex items-center justify-center opacity-75 hover:opacity-100`}
-                          title="继续添加图片"
-                          aria-label="继续添加图片"
+                      <div className="w-full min-w-0 px-2.5 py-2 flex items-center gap-2">
+                        <div
+                          ref={mobileQueueScrollRef}
+                          onWheel={(e) => {
+                            const el = mobileQueueScrollRef.current;
+                            if (!el || el.scrollWidth <= el.clientWidth) return;
+                            if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                              el.scrollLeft += e.deltaY;
+                            }
+                          }}
+                          style={{
+                            WebkitOverflowScrolling: 'touch',
+                            touchAction: mobileDragId ? 'none' : 'pan-x',
+                          }}
+                          className="flex-1 min-w-0 overflow-x-auto overflow-y-hidden no-scrollbar flex items-center gap-2 select-none pr-1"
                         >
-                          <Upload size={15} />
-                        </button>
+                          {images.map((img, idx) => {
+                            const isDraggingThis = mobileDragId === img.id;
+                            return (
+                              <motion.div
+                                key={img.id}
+                                ref={(node) => {
+                                  if (node) {
+                                    mobileThumbElsRef.current.set(img.id, node);
+                                  } else {
+                                    mobileThumbElsRef.current.delete(img.id);
+                                  }
+                                }}
+                                layout="position"
+                                transition={VAULT_REORDER_SPRING}
+                                onPointerDown={(e) => handleMobileThumbPointerDown(e, img.id)}
+                                onClick={() => {
+                                  if (mobileThumbDragHappenedRef.current) return;
+                                  setActiveImageId(img.id);
+                                }}
+                                className={`relative shrink-0 w-12 h-12 rounded-[8px] overflow-hidden border-2 cursor-grab active:cursor-grabbing select-none transition-[border-color,opacity,transform] ${
+                                  isDraggingThis
+                                    ? 'opacity-25 scale-95 border-dashed border-current'
+                                    : activeImageId === img.id
+                                      ? (isDark ? 'border-white shadow-md' : 'border-[#141416] shadow-md')
+                                      : 'border-transparent opacity-75'
+                                }`}
+                                title={`${img.name}（长按或拖动可调换顺序）`}
+                                role="button"
+                                tabIndex={0}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    setActiveImageId(img.id);
+                                  }
+                                }}
+                              >
+                                <img
+                                  src={img.thumbSrc}
+                                  alt={img.name}
+                                  decoding="async"
+                                  draggable={false}
+                                  className="w-full h-full object-cover pointer-events-none select-none"
+                                />
+                                <span className="pointer-events-none absolute top-0.5 left-0.5 bg-black/65 text-white text-[8px] font-bold font-mono leading-none px-1 py-0.5 rounded-[4px]">
+                                  {idx + 1}
+                                </span>
+                                <span className="pointer-events-none absolute bottom-0 inset-x-0 bg-black/65 text-white text-[9px] font-bold font-mono leading-tight py-0.5 text-center">
+                                  {calendarMode === 'daily' ? `${img.month}/${img.day}` : img.isCover ? '封面' : `${img.month}月`}{sideSuffix}
+                                </span>
+                              </motion.div>
+                            );
+                          })}
+                        </div>
+                        <div className={`relative z-20 shrink-0 flex items-center pl-2 border-l ${theme.border}`}>
+                          <button
+                            type="button"
+                            onClick={() => fileInputRef.current?.click()}
+                            className={`shrink-0 w-12 h-12 rounded-[8px] border border-dashed ${theme.border} ${theme.btnBg} flex items-center justify-center opacity-80 hover:opacity-100`}
+                            title="继续添加图片"
+                            aria-label="继续添加图片"
+                          >
+                            <Upload size={15} />
+                          </button>
+                        </div>
                       </div>
                       </motion.div>
                     </motion.div>

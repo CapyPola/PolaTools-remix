@@ -10,7 +10,6 @@ import {
   glassPanelStyle,
   glassPreviewStyle,
   glassHeaderStyle,
-  GLASS_FLOATING_BTN_CLASS,
   glassFullscreenBackdropStyle,
   FULLSCREEN_CLOSE_BTN_CLASS,
   fullscreenContentAnimClass,
@@ -1191,7 +1190,7 @@ const ImageWatermark: React.FC<ImageWatermarkProps> = ({ onBack, isDark, embedde
             />
             <div className="pointer-events-none absolute top-0 inset-x-0 flex items-center justify-between px-2 pt-[calc(0.625rem+env(safe-area-inset-top,0px))] pb-2.5 sm:px-3 lg:px-5 lg:py-3.5 gap-1.5 z-30 bg-transparent border-0">
               <div
-                className={`pointer-events-auto h-8 inline-flex items-center gap-0 sm:gap-0.5 rounded-[8px] px-1 shrink-0 ${GLASS_FLOATING_BTN_CLASS(isDark)}`}
+                className={`pointer-events-auto h-8 inline-flex items-center gap-0 sm:gap-0.5 rounded-[8px] px-1 shrink-0 ${isDark ? 'bg-white/[0.08] text-white/90' : 'bg-black/[0.055] text-[#141416]'}`}
               >
                  <button onClick={() => setZoom(z => Math.max(0.1, z - 0.1))} className={`w-6 h-6 rounded-[6px] inline-flex items-center justify-center ${isDark ? 'hover:bg-white/12' : 'hover:bg-black/[0.08]'} transition-colors`} title="缩小"><ZoomOut size={13} /></button>
                  <span className="text-[11px] sm:text-xs font-mono w-8 sm:w-10 text-center tabular-nums select-none">{Math.round(zoom * 100)}%</span>
@@ -1215,7 +1214,7 @@ const ImageWatermark: React.FC<ImageWatermarkProps> = ({ onBack, isDark, embedde
                     type="button"
                     onClick={handleDownloadSingle}
                     disabled={!activeImage}
-                    className={`h-8 px-2 sm:px-3 text-[11px] sm:text-xs font-medium rounded-[8px] whitespace-nowrap inline-flex items-center gap-1 ${GLASS_FLOATING_BTN_CLASS(isDark)} ${theme.textMain}`}
+                    className={`h-8 px-2 sm:px-3 text-[11px] sm:text-xs font-medium rounded-[8px] whitespace-nowrap inline-flex items-center gap-1 disabled:opacity-45 disabled:cursor-not-allowed ${flatSecondaryBtnClass(isDark)}`}
                   >
                     <Download size={12} className="shrink-0" /> <span>保存当前</span>
                   </button>

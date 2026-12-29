@@ -21,6 +21,8 @@ import {
   Snowflake,
   Terminal,
   Grip,
+  ArrowLeftRight,
+  Film,
   LucideProps
 } from 'lucide-react';
 import { ToolItem, ProfileConfig } from './types';
@@ -114,6 +116,22 @@ export const TOOLS_LIST: ToolItem[] = [
     tags: ['Image', 'Utility']
   },
   {
+    id: '15',
+    title: '图片格式转换',
+    description: '支持 PNG、JPG、WebP、ICO、BMP、AVIF、SVG 等格式互转与批量打包，内置多尺寸 ICO 生成。',
+    url: '#',
+    icon: ArrowLeftRight,
+    tags: ['Image', 'Convert']
+  },
+  {
+    id: '16',
+    title: 'GIF 编辑工具',
+    description: '支持 X/Twitter 帖子 GIF 解析导出、视频转 GIF、GIF 转视频、多图合成与 GIF 逐帧拆分。',
+    url: '#',
+    icon: Film,
+    tags: ['GIF', 'Video']
+  },
+  {
     id: '7',
     title: '图片水印工具',
     description: '为图片添加文字或图片水印，支持全屏平铺与自定义样式。',
@@ -128,6 +146,22 @@ export const TOOLS_LIST: ToolItem[] = [
     url: '#',
     icon: CalendarDays,
     tags: ['Photo', 'Calendar']
+  },
+  {
+    id: '14',
+    title: '网纹印刷效果器',
+    description: 'WebGL 孔版印刷（Risograph）网点模拟，支持潘通专色、叠印套准偏移与纸张质感。',
+    url: '#',
+    icon: Grip,
+    tags: ['Dots', 'Visual']
+  },
+  {
+    id: '13',
+    title: 'ASCII艺术家',
+    description: '将图片转换为复古 ASCII 字符艺术作品，支持故障块、质感纹理与选区遮罩。',
+    url: '#',
+    icon: Terminal,
+    tags: ['ASCII', 'Art']
   },
   {
     id: '9',
@@ -160,22 +194,6 @@ export const TOOLS_LIST: ToolItem[] = [
     url: '#',
     icon: Cpu,
     tags: ['Dev', 'Encoder']
-  },
-  {
-    id: '13',
-    title: 'ASCII艺术家',
-    description: '将图片转换为复古 ASCII 字符艺术作品，支持故障块、质感纹理与选区遮罩。',
-    url: '#',
-    icon: Terminal,
-    tags: ['ASCII', 'Art']
-  },
-  {
-    id: '14',
-    title: '网纹印刷效果器',
-    description: 'WebGL 孔版印刷（Risograph）网点模拟，支持潘通专色、叠印套准偏移与纸张质感。',
-    url: '#',
-    icon: Grip,
-    tags: ['Dots', 'Visual']
   }
 ];
 
