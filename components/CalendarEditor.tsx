@@ -6068,7 +6068,9 @@ const CalendarEditor: React.FC<CalendarEditorProps> = ({ onBack, isDark, embedde
           <img
             src={previewSrc}
             alt="Calendar Preview"
-            className={`max-w-full max-h-full object-contain shadow-2xl rounded-sm ${fullscreenContentAnimClass(isPreviewVisible)}`}
+            draggable={false}
+            onDragStart={(e) => e.preventDefault()}
+            className={`max-w-full max-h-full object-contain shadow-2xl rounded-sm select-none [-webkit-user-drag:none] ${fullscreenContentAnimClass(isPreviewVisible)}`}
             onClick={(e) => e.stopPropagation()}
           />
         </div>

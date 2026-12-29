@@ -20,6 +20,15 @@ const POLAROID_BLUR_RATIO_PER_UNIT = 7 / 4096;
 const isMobileDevice = (): boolean =>
   typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
 
+// Only apply bold weight to font families that natively provide a bold face;
+// single-weight display fonts (e.g. Pacifico) trigger faux-bold double-rendering
+// on iOS Safari Canvas2D when drawn with `bold`.
+const BOLD_SUPPORTED_FONTS = new Set(['Caveat', 'sans-serif', 'cursive']);
+const getSignatureFontWeight = (fontFamily: string): '400' | '700' => {
+  const cleanName = fontFamily.replace(/["']/g, '').split(',')[0].trim();
+  return BOLD_SUPPORTED_FONTS.has(cleanName) ? '700' : '400';
+};
+
 // --- GLOBAL DECLARATION FOR JSZip ---
 declare global {
   interface Window {
@@ -273,7 +282,7 @@ const CropModal: React.FC<{
       ctx.fillStyle = '#000000';
       ctx.fillRect(0, 0, outputW, outputH);
       ctx.drawImage(imageRef.current, ((VIEWPORT_WIDTH / 2) - (visualW / 2) + position.x) * ratio, ((VIEWPORT_HEIGHT / 2) - (visualH / 2) + position.y) * ratio, visualW * ratio, visualH * ratio);
-      canvas.toBlob((blob) => { if (blob) handleClose(() => onConfirm(blob)); }, 'image/jpeg', 0.95);
+      canvas.toBlob((blob) => { if (blob) handleClose(() => onConfirm(blob)); }, 'image/jpeg', 0.98);
     }
   };
 
@@ -408,7 +417,7 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
     mode: 'preview' | 'download' = 'download'
   ): Promise<{ blob: Blob; ext: 'png' | 'jpg' } | null> => {
     const mobile = isMobileDevice();
-    const OUTPUT_SIZE = mode === 'preview' ? (mobile ? 1440 : 2048) : (mobile ? 2400 : 4096);
+    const OUTPUT_SIZE = mode === 'preview' ? (mobile ? 1440 : 2048) : (mobile ? 3200 : 4096);
 
     if (signatureText && signatureFont) {
         try {
@@ -416,7 +425,8 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
             const match = signatureFont.match(/["']?([^"',]+)["']?/);
             const fontName = match ? match[1].trim() : null;
             if (fontName) {
-                const fontLoadString = `40px "${fontName}"`;
+                const fontWeight = getSignatureFontWeight(signatureFont);
+                const fontLoadString = `${fontWeight} 40px "${fontName}"`;
                 if (!document.fonts.check(fontLoadString)) {
                     await document.fonts.load(fontLoadString);
                 }
@@ -442,11 +452,15 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
       const rawPhotoH = photoImg.naturalHeight || photoImg.height;
       if (!rawFrameW || !rawFrameH || !rawPhotoW || !rawPhotoH) return null;
 
-      // Cap intermediate frame canvas on mobile to avoid iOS WebKit canvas memory exhaustion
-      const maxFrameSide = mobile ? 1800 : 2400;
-      const frameScaleDown = Math.min(1, maxFrameSide / Math.max(rawFrameW, rawFrameH));
-      const frameW = Math.max(1, Math.round(rawFrameW * frameScaleDown));
-      const frameH = Math.max(1, Math.round(rawFrameH * frameScaleDown));
+      // Transparent original mode exports at 2x resolution; blurred mode also scales
+      // the foreground frame up to 2x so photos stay crisp inside high-res exports.
+      const maxFrameSide =
+        bgStyle === 'transparent'
+          ? (mobile ? 3520 : 4800)
+          : (mobile ? 2000 : 3200);
+      const frameScale = Math.min(2, maxFrameSide / Math.max(rawFrameW, rawFrameH));
+      const frameW = Math.max(1, Math.round(rawFrameW * frameScale));
+      const frameH = Math.max(1, Math.round(rawFrameH * frameScale));
 
       const canvas = document.createElement('canvas');
       const ctx = resetCanvas(canvas, frameW, frameH);
@@ -565,14 +579,16 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
       finalCtx.drawImage(canvas, fgX, fgY, targetW, targetH);
       finalCtx.restore();
 
-      // 4. Draw Signature Text
+      // 4. Draw Signature Text directly (single pass, native font weight to prevent
+      // iOS Safari faux-bold double/overlapping text artifacts).
       if (signatureText) {
         await document.fonts.ready;
 
         const fontScale = OUTPUT_SIZE / 4096;
         const computedFontSize = Math.max(12, Math.floor(signatureSize * fontScale));
         const cleanFontName = signatureFont.replace(/"/g, '').split(',')[0].trim();
-        const fontStr = `bold ${computedFontSize}px "${cleanFontName}"`;
+        const fontWeight = getSignatureFontWeight(signatureFont);
+        const fontStr = `${fontWeight} ${computedFontSize}px "${cleanFontName}"`;
 
         const bottomOfFrame = fgY + targetH;
         const remainingSpace = OUTPUT_SIZE - bottomOfFrame;
@@ -580,57 +596,27 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
         const textX = Math.round(OUTPUT_SIZE / 2);
         const textY = Math.round(centerY);
 
-        finalCtx.font = fontStr;
-        finalCtx.textAlign = "center";
-        finalCtx.textBaseline = "middle";
-        const metrics = finalCtx.measureText(signatureText);
-
         const textShadowBlur = Math.max(4, computedFontSize * 0.15);
-        const padding = Math.ceil(computedFontSize + textShadowBlur * 4);
-        const stickerW = Math.ceil(metrics.width + padding * 2);
-        const stickerH = Math.ceil(computedFontSize * 2 + padding * 2);
-        const safeStickerW = stickerW % 2 === 0 ? stickerW : stickerW + 1;
-        const safeStickerH = stickerH % 2 === 0 ? stickerH : stickerH + 1;
 
-        const dpr = mobile ? 1 : 2;
-        const stickerCanvas = document.createElement('canvas');
-        stickerCanvas.width = safeStickerW * dpr;
-        stickerCanvas.height = safeStickerH * dpr;
-        const sCtx = stickerCanvas.getContext('2d');
-
-        if (sCtx) {
-          sCtx.save();
-          sCtx.scale(dpr, dpr);
-          sCtx.font = fontStr;
-          sCtx.textAlign = "center";
-          sCtx.textBaseline = "middle";
-          if (shadowOpacity > 0) {
-            sCtx.shadowColor = `rgba(0, 0, 0, ${shadowOpacity * 0.6})`;
-            sCtx.shadowBlur = textShadowBlur;
-            sCtx.shadowOffsetX = 0;
-            sCtx.shadowOffsetY = textShadowBlur * 0.2;
-          }
-          sCtx.fillStyle = signatureColor;
-          sCtx.fillText(signatureText, safeStickerW / 2, safeStickerH / 2);
-          sCtx.restore();
-
-          finalCtx.save();
-          finalCtx.globalAlpha = signatureOpacity;
-          finalCtx.shadowColor = 'transparent';
-          finalCtx.shadowBlur = 0;
-          finalCtx.drawImage(
-            stickerCanvas,
-            0, 0, stickerCanvas.width, stickerCanvas.height,
-            Math.round(textX - safeStickerW / 2), Math.round(textY - safeStickerH / 2),
-            safeStickerW, safeStickerH
-          );
-          finalCtx.restore();
+        finalCtx.save();
+        finalCtx.globalAlpha = signatureOpacity;
+        finalCtx.font = fontStr;
+        finalCtx.textAlign = 'center';
+        finalCtx.textBaseline = 'middle';
+        if (shadowOpacity > 0) {
+          finalCtx.shadowColor = `rgba(0, 0, 0, ${shadowOpacity * 0.6})`;
+          finalCtx.shadowBlur = textShadowBlur;
+          finalCtx.shadowOffsetX = 0;
+          finalCtx.shadowOffsetY = textShadowBlur * 0.2;
         }
+        finalCtx.fillStyle = signatureColor;
+        finalCtx.fillText(signatureText, textX, textY);
+        finalCtx.restore();
       }
 
       const blob = await new Promise<Blob | null>((resolve) => {
         try {
-          finalCanvas.toBlob(resolve, 'image/jpeg', 0.94);
+          finalCanvas.toBlob(resolve, 'image/jpeg', 0.98);
         } catch {
           resolve(null);
         }
@@ -781,8 +767,10 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
              <img 
                 src={previewImageSrc} 
                 alt="Full Preview" 
+                draggable={false}
+                onDragStart={(e) => e.preventDefault()}
                 onLoad={() => setIsPreviewVisible(true)}
-                className={`max-w-full max-h-full object-contain shadow-2xl rounded-sm ${fullscreenContentAnimClass(isPreviewVisible)}`}
+                className={`max-w-full max-h-full object-contain shadow-2xl rounded-sm select-none [-webkit-user-drag:none] ${fullscreenContentAnimClass(isPreviewVisible)}`}
                 onClick={(e) => e.stopPropagation()} 
              />
           </div>
@@ -1163,9 +1151,10 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
                                                style={{ height: `${(1 - scaleAmount) * 50}%` }}
                                             >
                                                <span 
-                                                 className="font-bold tracking-wide whitespace-nowrap"
+                                                 className="tracking-wide whitespace-nowrap"
                                                  style={{ 
                                                     fontFamily: signatureFont,
+                                                    fontWeight: getSignatureFontWeight(signatureFont),
                                                     fontSize: `${(signatureSize / 4096) * 100}cqi`,
                                                     color: signatureColor,
                                                     opacity: signatureOpacity,

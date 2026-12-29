@@ -1254,9 +1254,11 @@ const AsciiArtist: React.FC<AsciiArtistProps> = ({ onBack, isDark, embedded = fa
           <img
             src={exportPreviewUrl}
             alt="ASCII Art 全屏预览"
+            draggable={false}
+            onDragStart={(e) => e.preventDefault()}
             onLoad={() => setIsFullPreviewVisible(true)}
             onClick={(e) => e.stopPropagation()}
-            className={`max-w-full max-h-full object-contain shadow-2xl rounded-sm ${fullscreenContentAnimClass(isFullPreviewVisible)}`}
+            className={`max-w-full max-h-full object-contain shadow-2xl rounded-sm select-none [-webkit-user-drag:none] ${fullscreenContentAnimClass(isFullPreviewVisible)}`}
           />
         </div>
       )}

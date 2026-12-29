@@ -262,9 +262,9 @@ const ComparisonModal: React.FC<{
             <span className="absolute top-3 right-3 z-20 pointer-events-none px-2.5 py-1 rounded-[8px] text-[11px] font-medium backdrop-blur-md bg-black/50 text-white border border-white/15">
               压缩后
             </span>
-            <img src={compressedUrl} alt="Compressed" className="absolute inset-0 w-full h-full object-contain select-none pointer-events-none" />
+            <img src={compressedUrl} alt="Compressed" draggable={false} onDragStart={(e) => e.preventDefault()} className="absolute inset-0 w-full h-full object-contain select-none pointer-events-none [-webkit-user-drag:none]" />
             <div className="absolute inset-0 w-full h-full overflow-hidden pointer-events-none" style={{ clipPath: `inset(0 calc(100% - ${sliderPos}%) 0 0)` }}>
-              <img src={originalUrl} alt="Original" className="absolute inset-0 w-full h-full object-contain select-none max-w-none" />
+              <img src={originalUrl} alt="Original" draggable={false} onDragStart={(e) => e.preventDefault()} className="absolute inset-0 w-full h-full object-contain select-none pointer-events-none max-w-none [-webkit-user-drag:none]" />
             </div>
             <div className="absolute inset-y-0 w-0.5 bg-white shadow-[0_0_10px_rgba(0,0,0,0.5)] pointer-events-none" style={{ left: `${sliderPos}%` }}>
                <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-8 h-8 bg-white rounded-full shadow-lg flex items-center justify-center text-slate-900 ring-2 ring-white/50">

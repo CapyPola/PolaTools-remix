@@ -295,7 +295,7 @@ const BackgroundCropModal: React.FC<{
 
         canvas.toBlob((blob) => {
             if (blob) handleClose(() => onConfirm(blob, cropState));
-        }, 'image/jpeg', 0.95);
+        }, 'image/jpeg', 0.98);
     };
 
     const modalBg = isDark ? 'bg-[#1a1a1a] border-white/10' : 'bg-white border-gray-200';
@@ -923,7 +923,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
       const ctx = canvas.getContext('2d');
       if (!ctx) return null;
       drawScatter(ctx, wpSize.w, wpSize.h, true);
-      return new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.95));
+      return new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.98));
   };
 
   const generateWallpaperBlob = async (image: WallpaperImage): Promise<Blob | null> => {
@@ -933,7 +933,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
       const ctx = canvas.getContext('2d');
       if (!ctx) return null;
       renderWallpaperToCtx(ctx, wpSize.w, wpSize.h, image, true);
-      return new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.95));
+      return new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.98));
   };
 
   const handleSingleDownload = async (e: React.MouseEvent, image: WallpaperImage) => {
@@ -1260,7 +1260,9 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
              <img 
                 src={previewSrc} 
                 alt="Preview" 
-                className={`max-w-full max-h-full object-contain shadow-2xl rounded-sm ${fullscreenContentAnimClass(isPreviewVisible)}`}
+                draggable={false}
+                onDragStart={(e) => e.preventDefault()}
+                className={`max-w-full max-h-full object-contain shadow-2xl rounded-sm select-none [-webkit-user-drag:none] ${fullscreenContentAnimClass(isPreviewVisible)}`}
                 onClick={(e) => e.stopPropagation()} 
              />
           </div>
