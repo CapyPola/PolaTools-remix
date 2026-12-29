@@ -1,6 +1,6 @@
 
-import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
-import { Reorder } from 'framer-motion';
+import React, { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from 'react';
+import { Reorder, motion, useMotionValue, animate as animateMotionValue } from 'framer-motion';
 import { ArrowLeft, Upload, Download, RefreshCw, Layout, Trash2, Image as ImageIcon, Palette, Crop, X, Maximize, Sliders, MousePointer2, RotateCw, Loader2 } from 'lucide-react';
 import { glassPanelStyle, glassPreviewStyle, glassHeaderStyle, glassModalStyle, glassFloatingBarStyle, glassFullscreenBackdropStyle, FULLSCREEN_CLOSE_BTN_CLASS, fullscreenContentAnimClass, flatInputClass, flatSurfaceClass, flatSliderClass, flatPrimaryBtnClass, flatDividerClass, UNIFIED_SETTINGS_WIDTH } from '../utils/glassTheme';
 import { LiquidSegmented } from './LiquidSegmented';
@@ -12,6 +12,14 @@ import { renderBlurredCoverBuffer } from '../utils/blurCanvas';
 
 const MotionReorderGroup = Reorder.Group as unknown as React.ComponentType<any>;
 const MotionReorderItem = Reorder.Item as unknown as React.ComponentType<any>;
+const MotionDiv = motion.div as unknown as React.ComponentType<any>;
+
+const GRID_TILE_SPRING = {
+  type: 'spring' as const,
+  stiffness: 420,
+  damping: 32,
+  mass: 0.82,
+};
 
 // --- GLOBAL DECLARATION FOR JSZip ---
 declare global {
@@ -64,6 +72,52 @@ interface WallpaperImage {
     bgCrop?: BgCropState;
 }
 
+// --- GRID MODE TYPES ---
+type GridTileAspectId = '1:1' | '8.8:10.8' | '5.4:6.7';
+
+const GRID_TILE_ASPECTS: { id: GridTileAspectId; label: string; sub: string; ratio: number }[] = [
+    { id: '1:1', label: '1:1', sub: '方形', ratio: 1 },
+    { id: '8.8:10.8', label: '8.8:10.8', sub: 'i-Type', ratio: 8.8 / 10.8 },
+    { id: '5.4:6.7', label: '5.4:6.7', sub: 'Go', ratio: 5.4 / 6.7 },
+];
+
+interface GridImage {
+    id: string;
+    src: string; // Original Source URL (preserved for non-destructive re-crop)
+    previewSrc?: string; // Lightweight GPU-friendly preview texture with alpha
+    element: HTMLImageElement;
+    croppedSrc?: string;
+    croppedPreviewSrc?: string;
+    croppedElement?: HTMLImageElement;
+    cropState?: BgCropState;
+    name: string;
+}
+
+const createPreviewThumbUrl = (img: HTMLImageElement, maxDim = 640): Promise<string | undefined> => {
+    const srcW = img.naturalWidth || img.width;
+    const srcH = img.naturalHeight || img.height;
+    if (!srcW || !srcH) return Promise.resolve(undefined);
+    const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+    const w = Math.max(1, Math.round(srcW * scale));
+    const h = Math.max(1, Math.round(srcH * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return Promise.resolve(undefined);
+    ctx.clearRect(0, 0, w, h);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, w, h);
+    return new Promise((resolve) => {
+        canvas.toBlob(
+            (blob) => resolve(blob ? URL.createObjectURL(blob) : undefined),
+            'image/webp',
+            0.9
+        );
+    });
+};
+
 // --- WALLPAPER MODE PRESETS (Updated to 4K / High Res) ---
 const WALLPAPER_SIZES = [
     { id: '9:16', name: '手机 (9:16)', w: 2160, h: 3840, aspect: '9/16' }, // 4K Portrait
@@ -73,6 +127,34 @@ const WALLPAPER_SIZES = [
     { id: '2:3', name: '相机 (2:3)', w: 2666, h: 4000, aspect: '2/3' },
     { id: '5:7', name: '相纸 (5:7)', w: 2857, h: 4000, aspect: '5/7' },
 ];
+
+const computeGridLayout = (
+    width: number,
+    height: number,
+    tileRatio: number,
+    gridScale: number,
+    gridGap: number
+) => {
+    const scaleUnit = Math.min(width, height) / 1000;
+    const baseGap = gridGap * scaleUnit;
+    const maxAvailW = width * 0.94;
+    const maxAvailH = height * 0.94;
+    const gap = Math.min(baseGap, maxAvailW * 0.18, maxAvailH * 0.18);
+    const maxTileW = Math.max(
+        4,
+        Math.min(
+            (maxAvailW - 2 * gap) / 3,
+            ((maxAvailH - 2 * gap) / 3) * tileRatio
+        )
+    );
+    const tileW = maxTileW * gridScale;
+    const tileH = tileW / tileRatio;
+    const totalW = tileW * 3 + gap * 2;
+    const totalH = tileH * 3 + gap * 2;
+    const startX = (width - totalW) / 2;
+    const startY = (height - totalH) / 2;
+    return { tileW, tileH, gap, startX, startY, totalW, totalH, scaleUnit };
+};
 
 // --- HELPER: Hit Detection for Rotated Rect ---
 const isPointInRotatedRect = (x: number, y: number, rectX: number, rectY: number, rectW: number, rectH: number, rotationDeg: number) => {
@@ -95,6 +177,177 @@ const isPointInRotatedRect = (x: number, y: number, rectX: number, rectY: number
     return rx >= -halfW && rx <= halfW && ry >= -halfH && ry <= halfH;
 };
 
+// --- FLUID INTERACTIVE GRID TILE (zero React re-renders during pointer drag) ---
+interface GridPreviewTileProps {
+    id: string;
+    name: string;
+    index: number;
+    tileSrc: string;
+    slotX: number;
+    slotY: number;
+    tileW: number;
+    tileH: number;
+    radiusPx: number;
+    dropShadowCss: string;
+    isSelected: boolean;
+    isDragged: boolean;
+    onDragStartTile: (id: string) => void;
+    onDragMoveTile: (id: string, centerX: number, centerY: number) => void;
+    onDragEndTile: (id: string) => void;
+}
+
+const GridPreviewTile = React.memo<GridPreviewTileProps>(({
+    id,
+    name,
+    index,
+    tileSrc,
+    slotX,
+    slotY,
+    tileW,
+    tileH,
+    radiusPx,
+    dropShadowCss,
+    isSelected,
+    isDragged,
+    onDragStartTile,
+    onDragMoveTile,
+    onDragEndTile,
+}) => {
+    const mvX = useMotionValue(slotX);
+    const mvY = useMotionValue(slotY);
+    const mvScale = useMotionValue(1);
+    const isDraggingLocalRef = useRef(false);
+    const latestSlotRef = useRef({ x: slotX, y: slotY });
+    latestSlotRef.current = { x: slotX, y: slotY };
+
+    const dragInfoRef = useRef<{
+        pointerId: number;
+        startClientX: number;
+        startClientY: number;
+        slotStartX: number;
+        slotStartY: number;
+        hasMoved: boolean;
+    } | null>(null);
+
+    // Smoothly animate to slot position whenever order/layout changes (unless currently dragging this tile)
+    useLayoutEffect(() => {
+        if (isDraggingLocalRef.current) return;
+        const animX = animateMotionValue(mvX, slotX, GRID_TILE_SPRING);
+        const animY = animateMotionValue(mvY, slotY, GRID_TILE_SPRING);
+        return () => {
+            animX.stop();
+            animY.stop();
+        };
+    }, [slotX, slotY, mvX, mvY]);
+
+    useEffect(() => {
+        const animScale = animateMotionValue(mvScale, isDragged ? 1.07 : 1, GRID_TILE_SPRING);
+        return () => animScale.stop();
+    }, [isDragged, mvScale]);
+
+    const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+        e.stopPropagation();
+        isDraggingLocalRef.current = true;
+        onDragStartTile(id);
+        dragInfoRef.current = {
+            pointerId: e.pointerId,
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            slotStartX: mvX.get(),
+            slotStartY: mvY.get(),
+            hasMoved: false,
+        };
+        try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {}
+    };
+
+    const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+        const info = dragInfoRef.current;
+        if (!info || info.pointerId !== e.pointerId) return;
+        e.stopPropagation();
+        const dx = e.clientX - info.startClientX;
+        const dy = e.clientY - info.startClientY;
+        if (!info.hasMoved && Math.hypot(dx, dy) < 4) return;
+        info.hasMoved = true;
+
+        const nextX = info.slotStartX + dx;
+        const nextY = info.slotStartY + dy;
+        mvX.set(nextX);
+        mvY.set(nextY);
+        onDragMoveTile(id, nextX + tileW / 2, nextY + tileH / 2);
+    };
+
+    const finishDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+        const info = dragInfoRef.current;
+        if (!info || info.pointerId !== e.pointerId) return;
+        e.stopPropagation();
+        try {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {}
+        dragInfoRef.current = null;
+        isDraggingLocalRef.current = false;
+        onDragEndTile(id);
+        animateMotionValue(mvX, latestSlotRef.current.x, GRID_TILE_SPRING);
+        animateMotionValue(mvY, latestSlotRef.current.y, GRID_TILE_SPRING);
+    };
+
+    return (
+        <MotionDiv
+            data-mobile-ignore-scroll="true"
+            style={{
+                position: 'absolute',
+                left: 0,
+                top: 0,
+                x: mvX,
+                y: mvY,
+                scale: mvScale,
+                width: tileW,
+                height: tileH,
+                borderRadius: radiusPx,
+                zIndex: isDragged ? 30 : isSelected ? 15 : 5,
+                touchAction: 'none',
+                cursor: isDragged ? 'grabbing' : 'grab',
+                willChange: isDragged ? 'transform' : 'auto',
+            }}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={finishDrag}
+            onPointerCancel={finishDrag}
+        >
+            <img
+                src={tileSrc}
+                alt={name}
+                decoding="async"
+                draggable={false}
+                className="w-full h-full object-cover block pointer-events-none select-none [-webkit-user-drag:none]"
+                style={{
+                    borderRadius: radiusPx,
+                    filter: isDragged
+                        ? 'drop-shadow(0 16px 24px rgba(0, 0, 0, 0.48))'
+                        : dropShadowCss,
+                }}
+            />
+
+            {/* Animated selection ring & slot badge */}
+            <div
+                className={`absolute inset-0 pointer-events-none transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    isSelected ? 'opacity-100 scale-100' : 'opacity-0 scale-[0.94]'
+                }`}
+                style={{
+                    borderRadius: radiusPx,
+                    boxShadow:
+                        'inset 0 0 0 3px #ffffff, 0 0 0 2px rgba(0, 0, 0, 0.72), 0 0 18px rgba(255, 255, 255, 0.38)',
+                }}
+            >
+                <span className="absolute top-1.5 left-1.5 min-w-[20px] h-5 px-1.5 rounded-full bg-white text-[#141416] text-[10px] font-bold font-mono flex items-center justify-center shadow-[0_2px_8px_rgba(0,0,0,0.45)]">
+                    {index + 1}
+                </span>
+            </div>
+        </MotionDiv>
+    );
+});
+
 // --- BACKGROUND CROP MODAL ---
 const BackgroundCropModal: React.FC<{
     image: WallpaperImage;
@@ -103,7 +356,9 @@ const BackgroundCropModal: React.FC<{
     onConfirm: (blob: Blob, cropState: BgCropState) => void;
     onCancel: () => void;
     isDark: boolean;
-}> = ({ image, aspectRatio, initialCrop, onConfirm, onCancel, isDark }) => {
+    title?: string;
+    preserveAlpha?: boolean;
+}> = ({ image, aspectRatio, initialCrop, onConfirm, onCancel, isDark, title = '裁切背景图', preserveAlpha = false }) => {
     const [zoom, setZoom] = useState(1);
     const [position, setPosition] = useState({ x: 0, y: 0 });
     const [isDragging, setIsDragging] = useState(false);
@@ -281,8 +536,12 @@ const BackgroundCropModal: React.FC<{
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
 
-        ctx.fillStyle = '#000'; 
-        ctx.fillRect(0, 0, outputW, outputH);
+        if (preserveAlpha) {
+            ctx.clearRect(0, 0, outputW, outputH);
+        } else {
+            ctx.fillStyle = '#000'; 
+            ctx.fillRect(0, 0, outputW, outputH);
+        }
         
         const scaleToCanvas = outputW / viewportW;
         ctx.translate(outputW / 2, outputH / 2);
@@ -298,9 +557,13 @@ const BackgroundCropModal: React.FC<{
         const normY = baseDims.h > 0 ? position.y / (baseDims.h * zoom) : 0;
         const cropState: BgCropState = { zoom, normX, normY, aspectRatio };
 
-        canvas.toBlob((blob) => {
-            if (blob) handleClose(() => onConfirm(blob, cropState));
-        }, 'image/jpeg', 0.98);
+        canvas.toBlob(
+            (blob) => {
+                if (blob) handleClose(() => onConfirm(blob, cropState));
+            },
+            preserveAlpha ? 'image/png' : 'image/jpeg',
+            preserveAlpha ? undefined : 0.98
+        );
     };
 
     const modalBg = isDark ? 'bg-[#1a1a1a] border-white/10' : 'bg-white border-gray-200';
@@ -316,7 +579,7 @@ const BackgroundCropModal: React.FC<{
         <div className={`fixed inset-0 z-[60] flex items-center justify-center bg-black/70 backdrop-blur-md p-4 transition-opacity duration-300 ${isActive ? 'opacity-100' : 'opacity-0'}`}>
             <div style={glassModalStyle(isDark)} className={`rounded-[24px] overflow-hidden flex flex-col max-w-2xl w-full transition-transform duration-300 ${isActive ? 'scale-100' : 'scale-95'}`}>
                 <div className={`p-4 border-b ${border} flex justify-between items-center`}>
-                    <h3 className={`${textMain} font-bold flex items-center gap-2`}><Crop size={18} /> 裁切背景图</h3>
+                    <h3 className={`${textMain} font-bold flex items-center gap-2`}><Crop size={18} /> {title}</h3>
                     <button onClick={() => handleClose(onCancel)} className={`${textSec} hover:${textMain}`}><X size={20} /></button>
                 </div>
                 
@@ -380,7 +643,7 @@ const BackgroundCropModal: React.FC<{
 
 
 const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = ({ onBack, isDark, embedded = false }) => {
-  const [mode, setMode] = useCachedState<'scatter' | 'wallpaper'>('pbg:mode', 'wallpaper');
+  const [mode, setMode] = useCachedState<'wallpaper' | 'grid' | 'scatter'>('pbg:mode', 'wallpaper');
   
   // --- SCATTER STATE ---
   const [scatterImages, setScatterImages] = useState<LoadedImage[]>([]);
@@ -394,10 +657,41 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
   const [isCroppingScatterBg, setIsCroppingScatterBg] = useState(false);
   
   // Scatter Shadow State
-  const [scatterShadow, setScatterShadow] = useState(0.4);
+  const [scatterShadow, setScatterShadow] = useState(0.45);
   const [scatterShadowBlur, setScatterShadowBlur] = useState(15);
   const [scatterShadowX, setScatterShadowX] = useState(4);
-  const [scatterShadowY, setScatterShadowY] = useState(8);
+  const [scatterShadowY, setScatterShadowY] = useState(0);
+
+  // --- GRID (九宫格) STATE ---
+  const [gridImages, setGridImages] = useState<GridImage[]>([]);
+  const [activeGridId, setActiveGridId] = useState<string | null>(null);
+  const [croppingGridId, setCroppingGridId] = useState<string | null>(null);
+  const [gridTileAspect, setGridTileAspect] = useState<GridTileAspectId>('8.8:10.8');
+  const [gridBgMode, setGridBgMode] = useState<'solid' | 'image' | 'gridImage'>('solid');
+  const lastGridImageBgTypeRef = useRef<'gridImage' | 'image'>('gridImage');
+  const [gridBgColor, setGridBgColor] = useState('#f4f4f2');
+  const [gridBgImg, setGridBgImg] = useState<HTMLImageElement | null>(null);
+  const [gridBgOriginalSrc, setGridBgOriginalSrc] = useState<string | null>(null);
+  const [gridBgCroppedSrc, setGridBgCroppedSrc] = useState<string | null>(null);
+  const [gridBgCrop, setGridBgCrop] = useState<BgCropState | undefined>(undefined);
+  const [isCroppingGridBg, setIsCroppingGridBg] = useState(false);
+  const [gridBgImageId, setGridBgImageId] = useState<string | null>(null);
+  const [gridBgSelectedCroppedSrc, setGridBgSelectedCroppedSrc] = useState<string | null>(null);
+  const [gridBgSelectedCroppedImg, setGridBgSelectedCroppedImg] = useState<HTMLImageElement | null>(null);
+  const [gridBgSelectedCrop, setGridBgSelectedCrop] = useState<BgCropState | undefined>(undefined);
+  const [gridBgSelectedCropForId, setGridBgSelectedCropForId] = useState<string | null>(null);
+  const [isCroppingGridSelectedBg, setIsCroppingGridSelectedBg] = useState(false);
+  const [gridBgBlur, setGridBgBlur] = useState(16);
+  const [gridGap, setGridGap] = useState(40);
+  const [gridScale, setGridScale] = useState(0.88);
+  const [gridRadius, setGridRadius] = useState(0);
+  const [gridShadow, setGridShadow] = useState(0.45);
+  const [gridShadowBlur, setGridShadowBlur] = useState(15);
+  const [gridShadowX, setGridShadowX] = useState(0);
+  const [gridShadowY, setGridShadowY] = useState(0);
+  const [gridPreviewBoxSize, setGridPreviewBoxSize] = useState({ w: 0, h: 0 });
+  const [draggedGridId, setDraggedGridId] = useState<string | null>(null);
+  const [activeGridBgLayer, setActiveGridBgLayer] = useState<0 | 1>(0);
   
   // --- WALLPAPER STATE ---
   const [wpImages, setWpImages] = useState<WallpaperImage[]>([]);
@@ -410,8 +704,8 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
   const [wpBlur, setWpBlur] = useState(7);
   const [wpScale, setWpScale] = useState(0.55);
   // Wallpaper Shadow - updated defaults
-  const [wpShadow, setWpShadow] = useState(0.4); 
-  const [wpShadowBlur, setWpShadowBlur] = useState(10);
+  const [wpShadow, setWpShadow] = useState(0.45); 
+  const [wpShadowBlur, setWpShadowBlur] = useState(15);
   const [wpShadowX, setWpShadowX] = useState(0);
   const [wpShadowY, setWpShadowY] = useState(0);
 
@@ -445,16 +739,31 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wpCanvasARef = useRef<HTMLCanvasElement>(null);
   const wpCanvasBRef = useRef<HTMLCanvasElement>(null);
+  const gridBgCanvasARef = useRef<HTMLCanvasElement>(null);
+  const gridBgCanvasBRef = useRef<HTMLCanvasElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scatterBgInputRef = useRef<HTMLInputElement>(null); // Ref for background upload
+  const gridBgInputRef = useRef<HTMLInputElement>(null); // Ref for grid custom background upload
   const resetAnimationRef = useRef<number | null>(null);
   const scatterAnimationRef = useRef<number | null>(null);
   const desktopThumbDragHappenedRef = useRef(false);
   const prevWpIdRef = useRef<string | null>(null);
   const activeWpLayerRef = useRef<0 | 1>(0);
+  const prevGridBgKeyRef = useRef<string | null>(null);
+  const activeGridBgLayerRef = useRef<0 | 1>(0);
 
   const activeWpImage = wpImages.find(img => img.id === activeWpId);
-  const hasImages = mode === 'scatter' ? scatterImages.length > 0 : wpImages.length > 0;
+  const activeGridImage = gridImages.find(img => img.id === activeGridId);
+  const gridTileAspectRatio = useMemo(
+    () => GRID_TILE_ASPECTS.find(a => a.id === gridTileAspect)?.ratio ?? 1,
+    [gridTileAspect]
+  );
+  const hasImages =
+    mode === 'scatter'
+      ? scatterImages.length > 0
+      : mode === 'grid'
+        ? gridImages.length > 0
+        : wpImages.length > 0;
 
   // Unified flat VinylCard theme configuration
   const theme = {
@@ -484,6 +793,18 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
     if (mode === 'scatter') {
       setScatterImages([]);
       setActiveScatterId(null);
+    } else if (mode === 'grid') {
+      setGridImages(prev => {
+        prev.forEach(item => {
+          if (item.croppedSrc && item.croppedSrc.startsWith('blob:')) URL.revokeObjectURL(item.croppedSrc);
+          if (item.previewSrc && item.previewSrc.startsWith('blob:')) URL.revokeObjectURL(item.previewSrc);
+          if (item.croppedPreviewSrc && item.croppedPreviewSrc.startsWith('blob:')) URL.revokeObjectURL(item.croppedPreviewSrc);
+        });
+        return [];
+      });
+      setActiveGridId(null);
+      setGridBgImageId(null);
+      resetGridSelectedBgCrop();
     } else {
       setWpImages([]);
       setActiveWpId(null);
@@ -571,6 +892,73 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
       }
   };
 
+  const handleGridBgUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.src = url;
+      img.onload = () => {
+          if (gridBgOriginalSrc && gridBgOriginalSrc.startsWith('blob:')) URL.revokeObjectURL(gridBgOriginalSrc);
+          if (gridBgCroppedSrc && gridBgCroppedSrc.startsWith('blob:')) URL.revokeObjectURL(gridBgCroppedSrc);
+          setGridBgOriginalSrc(url);
+          setGridBgCroppedSrc(null);
+          setGridBgImg(img);
+          setGridBgCrop(undefined);
+          lastGridImageBgTypeRef.current = 'image';
+          setGridBgMode('image');
+      };
+      e.target.value = '';
+  };
+
+  const handleGridBgCropConfirm = (blob: Blob, cropState: BgCropState) => {
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.src = url;
+      img.onload = () => {
+          if (gridBgCroppedSrc && gridBgCroppedSrc.startsWith('blob:')) URL.revokeObjectURL(gridBgCroppedSrc);
+          setGridBgCroppedSrc(url);
+          setGridBgImg(img);
+          setGridBgCrop(cropState);
+          setIsCroppingGridBg(false);
+      };
+  };
+
+  const handleGridTileCropConfirm = (blob: Blob, cropState: BgCropState) => {
+      if (!croppingGridId) return;
+      const targetId = croppingGridId;
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.src = url;
+      img.onload = async () => {
+          const croppedPreviewSrc = await createPreviewThumbUrl(img);
+          setGridImages(prev => prev.map(item => {
+              if (item.id === targetId) {
+                  if (item.croppedSrc && item.croppedSrc.startsWith('blob:')) URL.revokeObjectURL(item.croppedSrc);
+                  if (item.croppedPreviewSrc && item.croppedPreviewSrc.startsWith('blob:')) URL.revokeObjectURL(item.croppedPreviewSrc);
+                  return { ...item, croppedSrc: url, croppedPreviewSrc, croppedElement: img, cropState };
+              }
+              return item;
+          }));
+          setCroppingGridId(null);
+      };
+  };
+
+  const handleGridTileAspectChange = (nextAspect: GridTileAspectId) => {
+      if (nextAspect === gridTileAspect) return;
+      setGridTileAspect(nextAspect);
+      const nextRatio = GRID_TILE_ASPECTS.find(a => a.id === nextAspect)?.ratio ?? 1;
+      // Clear cached crops whose aspect ratio no longer matches to prevent stretching
+      setGridImages(prev => prev.map(item => {
+          if (item.cropState && Math.abs(item.cropState.aspectRatio - nextRatio) > 0.01) {
+              if (item.croppedSrc && item.croppedSrc.startsWith('blob:')) URL.revokeObjectURL(item.croppedSrc);
+              if (item.croppedPreviewSrc && item.croppedPreviewSrc.startsWith('blob:')) URL.revokeObjectURL(item.croppedPreviewSrc);
+              return { ...item, croppedSrc: undefined, croppedPreviewSrc: undefined, croppedElement: undefined, cropState: undefined };
+          }
+          return item;
+      }));
+  };
+
   const deleteScatterImage = (e: React.MouseEvent, id: string) => {
       e.stopPropagation();
       setScatterImages(prev => prev.filter(img => img.id !== id));
@@ -605,6 +993,35 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
             };
             reader.readAsDataURL(file);
           });
+      } else if (mode === 'grid') {
+          // Grid Mode: max 9 images total
+          const remaining = Math.max(0, 9 - gridImages.length);
+          const selectedFiles = files.slice(0, remaining);
+          selectedFiles.forEach(file => {
+              const reader = new FileReader();
+              reader.onload = (event) => {
+                  const img = new Image();
+                  img.src = event.target?.result as string;
+                  img.onload = async () => {
+                      const previewSrc = await createPreviewThumbUrl(img);
+                      const newGridImg: GridImage = {
+                          id: Math.random().toString(36).substr(2, 9),
+                          src: img.src,
+                          previewSrc,
+                          element: img,
+                          name: file.name,
+                      };
+                      setGridImages(prev => {
+                          if (prev.length >= 9) {
+                              if (previewSrc && previewSrc.startsWith('blob:')) URL.revokeObjectURL(previewSrc);
+                              return prev;
+                          }
+                          return [...prev, newGridImg];
+                      });
+                  };
+              };
+              reader.readAsDataURL(file);
+          });
       } else {
           // Wallpaper Batch Upload
           files.forEach(file => {
@@ -632,6 +1049,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
               reader.readAsDataURL(file);
           });
       }
+      e.target.value = '';
     }
   };
 
@@ -709,10 +1127,37 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
       });
   }, []);
 
+  const reorderGridImagesByIds = useCallback((orderedIds: string[]) => {
+      setGridImages(prev => {
+          const map = new Map(prev.map(img => [img.id, img]));
+          const reordered = orderedIds.map(id => map.get(id)).filter((item): item is GridImage => Boolean(item));
+          const missing = prev.filter(img => !orderedIds.includes(img.id));
+          return [...reordered, ...missing];
+      });
+  }, []);
+
   const removeActiveModeImageById = useCallback((id: string) => {
       if (mode === 'scatter') {
           setScatterImages(prev => prev.filter(img => img.id !== id));
           if (activeScatterId === id) setActiveScatterId(null);
+      } else if (mode === 'grid') {
+          setGridImages(prev => {
+              const removed = prev.find(img => img.id === id);
+              if (removed?.croppedSrc && removed.croppedSrc.startsWith('blob:')) URL.revokeObjectURL(removed.croppedSrc);
+              if (removed?.previewSrc && removed.previewSrc.startsWith('blob:')) URL.revokeObjectURL(removed.previewSrc);
+              if (removed?.croppedPreviewSrc && removed.croppedPreviewSrc.startsWith('blob:')) URL.revokeObjectURL(removed.croppedPreviewSrc);
+              const next = prev.filter(img => img.id !== id);
+              if (activeGridId === id) {
+                  setActiveGridId(next[0]?.id ?? null);
+              }
+              if (gridBgImageId === id) {
+                  setGridBgImageId(next[0]?.id ?? null);
+              }
+              if (gridBgSelectedCropForId === id) {
+                  resetGridSelectedBgCrop();
+              }
+              return next;
+          });
       } else {
           setWpImages(prev => {
               const next = prev.filter(img => img.id !== id);
@@ -722,7 +1167,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
               return next;
           });
       }
-  }, [mode, activeScatterId, activeWpId]);
+  }, [mode, activeScatterId, activeGridId, gridBgImageId, gridBgSelectedCropForId, activeWpId]);
 
   const handleBgCropConfirm = (blob: Blob, cropState: BgCropState) => {
       if (croppingBgId) {
@@ -928,9 +1373,282 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
       }
   }, [wpSize]);
 
+  // Auto-select first grid image when uploaded or when previous selection is removed
+  useEffect(() => {
+    if (gridImages.length === 0) return;
+    if (!activeGridId || !gridImages.some(i => i.id === activeGridId)) {
+      setActiveGridId(gridImages[0].id);
+    }
+    if (!gridBgImageId || !gridImages.some(i => i.id === gridBgImageId)) {
+      setGridBgImageId(gridImages[0].id);
+    }
+  }, [gridImages, activeGridId, gridBgImageId]);
+
+  const gridPreviewBoxRef = useRef<HTMLDivElement>(null);
+
+  const activeGridBgSourceImage = useMemo(() => {
+    if (gridImages.length === 0) return null;
+    return gridImages.find(i => i.id === gridBgImageId) || gridImages[0] || null;
+  }, [gridImages, gridBgImageId]);
+
+  // Measure live grid preview container for pixel-accurate fluid spring drag & shadows/radius
+  useLayoutEffect(() => {
+    if (mode !== 'grid' || !hasImages) return;
+    const el = gridPreviewBoxRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setGridPreviewBoxSize(prev =>
+          Math.abs(prev.w - rect.width) < 0.5 && Math.abs(prev.h - rect.height) < 0.5
+            ? prev
+            : { w: rect.width, h: rect.height }
+        );
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [mode, hasImages, wpSize.w, wpSize.h, isDesktopViewport, isMobileQueueOpen, mobileQueueCutPx]);
+
+  const handleGridSelectedBgCropConfirm = (blob: Blob, cropState: BgCropState) => {
+    if (!activeGridBgSourceImage) return;
+    const targetId = activeGridBgSourceImage.id;
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.src = url;
+    img.onload = () => {
+      if (gridBgSelectedCroppedSrc && gridBgSelectedCroppedSrc.startsWith('blob:')) {
+        URL.revokeObjectURL(gridBgSelectedCroppedSrc);
+      }
+      setGridBgSelectedCroppedSrc(url);
+      setGridBgSelectedCroppedImg(img);
+      setGridBgSelectedCrop(cropState);
+      setGridBgSelectedCropForId(targetId);
+      setIsCroppingGridSelectedBg(false);
+    };
+  };
+
+  const resetGridSelectedBgCrop = () => {
+    if (gridBgSelectedCroppedSrc && gridBgSelectedCroppedSrc.startsWith('blob:')) {
+      URL.revokeObjectURL(gridBgSelectedCroppedSrc);
+    }
+    setGridBgSelectedCroppedSrc(null);
+    setGridBgSelectedCroppedImg(null);
+    setGridBgSelectedCrop(undefined);
+    setGridBgSelectedCropForId(null);
+  };
+
+  const getResolvedGridBgSource = useCallback((): HTMLImageElement | null => {
+    if (gridBgMode === 'image') return gridBgImg;
+    if (gridBgMode === 'gridImage') {
+      if (!activeGridBgSourceImage) return null;
+      if (gridBgSelectedCropForId === activeGridBgSourceImage.id && gridBgSelectedCroppedImg) {
+        return gridBgSelectedCroppedImg;
+      }
+      return activeGridBgSourceImage.element;
+    }
+    return null;
+  }, [gridBgMode, gridBgImg, activeGridBgSourceImage, gridBgSelectedCropForId, gridBgSelectedCroppedImg]);
+
+  const drawGridBackground = (ctx: CanvasRenderingContext2D, width: number, height: number, highQuality: boolean = false) => {
+      if (highQuality) {
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+      }
+
+      ctx.clearRect(0, 0, width, height);
+
+      const selectedGridBgSource = getResolvedGridBgSource();
+
+      if (selectedGridBgSource) {
+          if (gridBgBlur > 0) {
+              const coverScale = 1 + Math.min(0.45, (gridBgBlur / 1000) * 6);
+              const blurredBuf = renderBlurredCoverBuffer(
+                  selectedGridBgSource,
+                  width,
+                  height,
+                  (gridBgBlur * 1.72) / 1000,
+                  { bufferMaxDim: highQuality ? 1024 : 512, coverScale }
+              );
+              if (blurredBuf) {
+                  ctx.drawImage(blurredBuf, 0, 0, width, height);
+              }
+          } else {
+              const targetRatio = width / height;
+              const imgRatio = selectedGridBgSource.width / selectedGridBgSource.height;
+              let drawW: number, drawH: number;
+              if (imgRatio > targetRatio) {
+                  drawH = height;
+                  drawW = drawH * imgRatio;
+              } else {
+                  drawW = width;
+                  drawH = drawW / imgRatio;
+              }
+              const drawX = (width - drawW) / 2;
+              const drawY = (height - drawH) / 2;
+              ctx.drawImage(selectedGridBgSource, drawX, drawY, drawW, drawH);
+          }
+      } else {
+          ctx.fillStyle = gridBgColor;
+          ctx.fillRect(0, 0, width, height);
+      }
+  };
+
+  const gridLayoutRef = useRef<{
+    tileW: number;
+    tileH: number;
+    gap: number;
+    startX: number;
+    startY: number;
+    count: number;
+    lastSwapAt: number;
+  }>({ tileW: 100, tileH: 100, gap: 10, startX: 0, startY: 0, count: 0, lastSwapAt: 0 });
+
+  const handleGridTileDragStart = useCallback((id: string) => {
+    setActiveGridId(id);
+    setDraggedGridId(id);
+  }, []);
+
+  const handleGridTileDragMove = useCallback((id: string, centerX: number, centerY: number) => {
+    const layout = gridLayoutRef.current;
+    if (layout.count <= 1) return;
+    const now = performance.now();
+    if (now - layout.lastSwapAt < 110) return;
+
+    const { tileW, tileH, gap, startX, startY, count } = layout;
+    let closestIdx = -1;
+    let closestDist = Infinity;
+    for (let s = 0; s < count; s++) {
+      const sc = s % 3;
+      const sr = Math.floor(s / 3);
+      const scx = startX + sc * (tileW + gap) + tileW / 2;
+      const scy = startY + sr * (tileH + gap) + tileH / 2;
+      const d = Math.hypot(centerX - scx, centerY - scy);
+      if (d < closestDist) {
+        closestDist = d;
+        closestIdx = s;
+      }
+    }
+
+    const magnetThreshold = Math.min(tileW, tileH) * 0.48;
+    if (closestIdx >= 0 && closestDist < magnetThreshold) {
+      setGridImages(prev => {
+        const fromIdx = prev.findIndex(i => i.id === id);
+        if (fromIdx === -1 || fromIdx === closestIdx || closestIdx >= prev.length) return prev;
+        layout.lastSwapAt = now;
+        const copy = [...prev];
+        const [moved] = copy.splice(fromIdx, 1);
+        copy.splice(closestIdx, 0, moved);
+        return copy;
+      });
+    }
+  }, []);
+
+  const handleGridTileDragEnd = useCallback((id: string) => {
+    setDraggedGridId(prev => (prev === id ? null : prev));
+  }, []);
+
+  const drawGrid = (ctx: CanvasRenderingContext2D, width: number, height: number, highQuality: boolean = false) => {
+      drawGridBackground(ctx, width, height, highQuality);
+
+      // 3x3 Tiles
+      const { tileW, tileH, gap, startX, startY, scaleUnit } = computeGridLayout(
+          width,
+          height,
+          gridTileAspectRatio,
+          gridScale,
+          gridGap
+      );
+      const scaledRadius = Math.min(tileW / 2, tileH / 2, gridRadius * scaleUnit);
+      const offW = Math.max(1, Math.ceil(tileW));
+      const offH = Math.max(1, Math.ceil(tileH));
+      const tileCanvas = document.createElement('canvas');
+      tileCanvas.width = offW;
+      tileCanvas.height = offH;
+      const tCtx = tileCanvas.getContext('2d');
+
+      gridImages.slice(0, 9).forEach((item, index) => {
+          const col = index % 3;
+          const row = Math.floor(index / 3);
+          const tx = startX + col * (tileW + gap);
+          const ty = startY + row * (tileH + gap);
+
+          const hasMatchingCrop = Boolean(
+              item.croppedElement &&
+              item.cropState &&
+              Math.abs(item.cropState.aspectRatio - gridTileAspectRatio) <= 0.01
+          );
+          const sourceEl = (hasMatchingCrop && item.croppedElement) ? item.croppedElement : item.element;
+
+          // Compute source crop rect (center-cover if uncropped)
+          let sx = 0, sy = 0, sw = sourceEl.width, sh = sourceEl.height;
+          if (!hasMatchingCrop) {
+              const imgRatio = sourceEl.width / sourceEl.height;
+              const tileRatio = tileW / tileH;
+              if (imgRatio > tileRatio) {
+                  sw = sourceEl.height * tileRatio;
+                  sx = (sourceEl.width - sw) / 2;
+              } else {
+                  sh = sourceEl.width / tileRatio;
+                  sy = (sourceEl.height - sh) / 2;
+              }
+          }
+
+          if (tCtx) {
+              // Render tile into transparent offscreen buffer with rounded-rect clip so PNG alpha is 100% preserved
+              tCtx.clearRect(0, 0, offW, offH);
+              tCtx.save();
+              tCtx.imageSmoothingEnabled = true;
+              tCtx.imageSmoothingQuality = highQuality ? 'high' : 'medium';
+              if (scaledRadius > 0.5) {
+                  tCtx.beginPath();
+                  if (tCtx.roundRect) tCtx.roundRect(0, 0, tileW, tileH, scaledRadius);
+                  else tCtx.rect(0, 0, tileW, tileH);
+                  tCtx.closePath();
+                  tCtx.clip();
+              }
+              tCtx.drawImage(sourceEl, sx, sy, sw, sh, 0, 0, tileW, tileH);
+              tCtx.restore();
+
+              ctx.save();
+              if (gridShadow > 0) {
+                  ctx.shadowColor = `rgba(0,0,0,${gridShadow})`;
+                  ctx.shadowBlur = gridShadowBlur * scaleUnit;
+                  ctx.shadowOffsetX = gridShadowX * scaleUnit;
+                  ctx.shadowOffsetY = gridShadowY * scaleUnit;
+              }
+              ctx.drawImage(tileCanvas, 0, 0, tileW, tileH, tx, ty, tileW, tileH);
+              ctx.restore();
+          } else {
+              ctx.save();
+              if (gridShadow > 0) {
+                  ctx.shadowColor = `rgba(0,0,0,${gridShadow})`;
+                  ctx.shadowBlur = gridShadowBlur * scaleUnit;
+                  ctx.shadowOffsetX = gridShadowX * scaleUnit;
+                  ctx.shadowOffsetY = gridShadowY * scaleUnit;
+              }
+              ctx.drawImage(sourceEl, sx, sy, sw, sh, tx, ty, tileW, tileH);
+              ctx.restore();
+          }
+      });
+  };
+
+  const gridBgTransitionKey = useMemo(() => {
+      if (gridBgMode === 'gridImage') {
+          return `gridImage:${activeGridBgSourceImage?.id || ''}:${gridBgSelectedCropForId === activeGridBgSourceImage?.id ? gridBgSelectedCroppedSrc || '' : ''}`;
+      }
+      if (gridBgMode === 'image') {
+          return `image:${gridBgOriginalSrc || ''}:${gridBgCroppedSrc || ''}`;
+      }
+      return `solid`;
+  }, [gridBgMode, activeGridBgSourceImage, gridBgSelectedCropForId, gridBgSelectedCroppedSrc, gridBgOriginalSrc, gridBgCroppedSrc]);
+
   useEffect(() => {
     if (mode === 'scatter') {
       prevWpIdRef.current = null;
+      prevGridBgKeyRef.current = null;
       const canvas = canvasRef.current;
       if (!canvas) return;
       if (canvas.width !== previewDims.w) canvas.width = previewDims.w;
@@ -949,6 +1667,38 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
       }
       return;
     }
+
+    if (mode === 'grid') {
+      prevWpIdRef.current = null;
+      const isSwitchingGridBg = Boolean(
+        hasImages &&
+        prevGridBgKeyRef.current &&
+        prevGridBgKeyRef.current !== gridBgTransitionKey
+      );
+      const targetLayer: 0 | 1 = isSwitchingGridBg
+        ? (activeGridBgLayerRef.current === 0 ? 1 : 0)
+        : activeGridBgLayerRef.current;
+      const targetCanvas = targetLayer === 0 ? gridBgCanvasARef.current : gridBgCanvasBRef.current;
+      if (!targetCanvas) return;
+      if (targetCanvas.width !== previewDims.w) targetCanvas.width = previewDims.w;
+      if (targetCanvas.height !== previewDims.h) targetCanvas.height = previewDims.h;
+      const ctx = targetCanvas.getContext('2d');
+      if (!ctx) return;
+      if (hasImages) {
+        drawGridBackground(ctx, previewDims.w, previewDims.h, false);
+        prevGridBgKeyRef.current = gridBgTransitionKey;
+        if (isSwitchingGridBg) {
+          activeGridBgLayerRef.current = targetLayer;
+          setActiveGridBgLayer(targetLayer);
+        }
+      } else {
+        ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
+        prevGridBgKeyRef.current = null;
+      }
+      return;
+    }
+
+    prevGridBgKeyRef.current = null;
 
     // Wallpaper mode: A/B double-buffered canvas crossfade (zero jitter, zero blank flash)
     const isSwitchingImage = Boolean(
@@ -981,9 +1731,11 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
       prevWpIdRef.current = null;
     }
   }, [
-      mode, hasImages,
+      mode, hasImages, isDark,
       scatterImages, scatterBgColor, scatterScale, scatterBgImg, scatterBgBlur, activeScatterId,
       scatterShadow, scatterShadowBlur, scatterShadowX, scatterShadowY,
+      gridBgTransitionKey, gridBgMode, gridBgColor, gridBgImg, gridBgBlur,
+      activeGridBgSourceImage, gridBgSelectedCroppedImg, gridBgSelectedCropForId,
       activeWpImage, wpSize, wpBlur, wpScale, 
       wpShadow, wpShadowBlur, wpShadowX, wpShadowY, 
       wpBgOverlay, wpBgOverlayOp, wpRadius, 
@@ -1025,6 +1777,18 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
       }
   };
 
+  const generateGridBlob = async (): Promise<Blob | null> => {
+      const outW = wpSize.w * 2;
+      const outH = wpSize.h * 2;
+      const canvas = document.createElement('canvas');
+      canvas.width = outW;
+      canvas.height = outH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      drawGrid(ctx, outW, outH, true);
+      return new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.98));
+  };
+
   const handleBatchDownload = async () => {
       if (mode === 'scatter') {
           // Download Scatter Result (Single Image usually)
@@ -1035,6 +1799,17 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
               const link = document.createElement('a');
               link.href = url;
               link.download = `scatter_wallpaper_${Date.now()}_4k.jpg`;
+              link.click();
+              URL.revokeObjectURL(url);
+          }
+      } else if (mode === 'grid') {
+          if (gridImages.length === 0) return;
+          const blob = await generateGridBlob();
+          if (blob) {
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement('a');
+              link.href = url;
+              link.download = `polaroid_grid_${Date.now()}.jpg`;
               link.click();
               URL.revokeObjectURL(url);
           }
@@ -1097,6 +1872,29 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
       }
   };
 
+  const handleGridPreview = async (e: React.MouseEvent) => {
+      e.stopPropagation();
+      const blob = await generateGridBlob();
+      if (blob) {
+          const url = URL.createObjectURL(blob);
+          setPreviewSrc(url);
+          setTimeout(() => setIsPreviewVisible(true), 50);
+      }
+  };
+
+  const handleGridDownload = async (e: React.MouseEvent) => {
+      e.stopPropagation();
+      const blob = await generateGridBlob();
+      if (blob) {
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = `polaroid_grid_${Date.now()}.jpg`;
+          link.click();
+          URL.revokeObjectURL(url);
+      }
+  };
+
   const handleClosePreview = () => {
       setIsPreviewVisible(false);
       setTimeout(() => {
@@ -1120,6 +1918,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
   };
 
   const handleCanvasMouseDown = (e: React.MouseEvent) => {
+      if ((e.target as HTMLElement | null)?.closest?.('[data-mobile-ignore-scroll="true"], button')) return;
       const rect = canvasRef.current?.getBoundingClientRect();
       if (!rect) return;
 
@@ -1145,6 +1944,26 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
           } else {
               setActiveScatterId(null);
           }
+      } else if (mode === 'grid') {
+          const scaleX = wpSize.w / rect.width;
+          const scaleY = wpSize.h / rect.height;
+          const mouseX = (e.clientX - rect.left) * scaleX;
+          const mouseY = (e.clientY - rect.top) * scaleY;
+          const { tileW, tileH, gap, startX, startY } = computeGridLayout(
+              wpSize.w,
+              wpSize.h,
+              gridTileAspectRatio,
+              gridScale,
+              gridGap
+          );
+          const hit = gridImages.slice(0, 9).find((_, index) => {
+              const col = index % 3;
+              const row = Math.floor(index / 3);
+              const tx = startX + col * (tileW + gap);
+              const ty = startY + row * (tileH + gap);
+              return mouseX >= tx && mouseX <= tx + tileW && mouseY >= ty && mouseY <= ty + tileH;
+          });
+          setActiveGridId(hit?.id ?? null);
       } else {
           // Wallpaper Mode
           if (!activeWpImage) return;
@@ -1203,6 +2022,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
 
   // --- TOUCH HANDLERS ---
   const handleTouchStart = (e: React.TouchEvent) => {
+      if ((e.target as HTMLElement | null)?.closest?.('[data-mobile-ignore-scroll="true"], button')) return;
       const rect = canvasRef.current?.getBoundingClientRect();
       if (!rect) return;
       const touch = e.touches[0];
@@ -1223,6 +2043,9 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                   dragStart.current = { x: mouseX, y: mouseY };
               }
           }
+      } else if (mode === 'grid') {
+          // Grid mode: tap tile only selects it (no dragging)
+          return;
       } else if (activeWpImage) {
           setIsDragging(true);
           dragStart.current = { x: touch.clientX, y: touch.clientY };
@@ -1284,6 +2107,51 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
       } as WallpaperImage;
   }, [scatterBgImg, scatterBgOriginalSrc]);
 
+  // Mock WallpaperImage for Grid Custom BG Crop
+  const gridBgCropImage = useMemo(() => {
+      if (!gridBgImg || !gridBgOriginalSrc) return null;
+      return {
+          id: 'grid-bg',
+          src: gridBgOriginalSrc,
+          img: gridBgImg,
+          width: gridBgImg.width,
+          height: gridBgImg.height,
+          name: 'Grid Background',
+          offset: { x: 0, y: 0 }
+      } as WallpaperImage;
+  }, [gridBgImg, gridBgOriginalSrc]);
+
+  // Mock WallpaperImage for Grid Tile Crop
+  const croppingGridCropImage = useMemo(() => {
+      if (!croppingGridId) return null;
+      const target = gridImages.find(i => i.id === croppingGridId);
+      if (!target) return null;
+      return {
+          id: target.id,
+          src: target.src,
+          img: target.element,
+          width: target.element.width,
+          height: target.element.height,
+          name: target.name,
+          offset: { x: 0, y: 0 },
+          bgCrop: target.cropState,
+      } as WallpaperImage;
+  }, [croppingGridId, gridImages]);
+
+  // Mock WallpaperImage for Grid Selected-Image Background Crop
+  const gridBgSelectedCropImage = useMemo(() => {
+      if (!activeGridBgSourceImage) return null;
+      return {
+          id: `grid-selected-bg-${activeGridBgSourceImage.id}`,
+          src: activeGridBgSourceImage.src,
+          img: activeGridBgSourceImage.element,
+          width: activeGridBgSourceImage.element.width,
+          height: activeGridBgSourceImage.element.height,
+          name: activeGridBgSourceImage.name,
+          offset: { x: 0, y: 0 },
+      } as WallpaperImage;
+  }, [activeGridBgSourceImage]);
+
   return (
     <div className={`${embedded ? 'relative w-full h-full' : 'fixed inset-0 z-50'} ${theme.textMain} font-sans flex flex-col overflow-y-auto no-scrollbar lg:overflow-hidden bg-transparent`}>
       <style>{`
@@ -1317,6 +2185,51 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
               onConfirm={handleScatterBgCropConfirm}
               onCancel={() => setIsCroppingScatterBg(false)}
               isDark={isDark}
+          />
+      )}
+
+      {(isCroppingGridBg && gridBgCropImage) && (
+          <BackgroundCropModal
+              key="grid-bg-crop"
+              image={gridBgCropImage}
+              aspectRatio={wpSize.w / wpSize.h}
+              initialCrop={gridBgCrop}
+              onConfirm={handleGridBgCropConfirm}
+              onCancel={() => setIsCroppingGridBg(false)}
+              isDark={isDark}
+              title="裁切大图背景"
+          />
+      )}
+
+      {(isCroppingGridSelectedBg && gridBgSelectedCropImage && activeGridBgSourceImage) && (
+          <BackgroundCropModal
+              key={`grid-selected-bg-crop-${activeGridBgSourceImage.id}-${wpSize.w}x${wpSize.h}`}
+              image={gridBgSelectedCropImage}
+              aspectRatio={wpSize.w / wpSize.h}
+              initialCrop={gridBgSelectedCropForId === activeGridBgSourceImage.id ? gridBgSelectedCrop : undefined}
+              onConfirm={handleGridSelectedBgCropConfirm}
+              onCancel={() => setIsCroppingGridSelectedBg(false)}
+              isDark={isDark}
+              title="裁切大图背景"
+          />
+      )}
+
+      {(croppingGridId && croppingGridCropImage) && (
+          <BackgroundCropModal
+              key={`grid-tile-crop-${croppingGridId}-${gridTileAspect}`}
+              image={croppingGridCropImage}
+              aspectRatio={gridTileAspectRatio}
+              initialCrop={
+                croppingGridCropImage.bgCrop &&
+                Math.abs(croppingGridCropImage.bgCrop.aspectRatio - gridTileAspectRatio) <= 0.01
+                  ? croppingGridCropImage.bgCrop
+                  : undefined
+              }
+              onConfirm={handleGridTileCropConfirm}
+              onCancel={() => setCroppingGridId(null)}
+              isDark={isDark}
+              title={`裁切图片 (${gridTileAspect})`}
+              preserveAlpha={true}
           />
       )}
 
@@ -1358,12 +2271,14 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                 </h1>
             </div>
             
-            <div className="flex gap-2">
-                <button onClick={handleBatchDownload} disabled={isProcessing || (mode === 'wallpaper' && wpImages.length === 0) || (mode === 'scatter' && scatterImages.length === 0)} className={`px-3 md:px-4 py-2 rounded-xl font-medium text-xs md:text-sm shadow-lg flex items-center gap-2 disabled:opacity-50 transition-all duration-300 active:scale-95 ${theme.primaryBtnBg}`}>
-                    {isProcessing ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
-                    <span className="hidden sm:inline">{mode === 'scatter' ? '下载 4K 壁纸' : '批量下载'}</span>
-                </button>
-            </div>
+            {mode === 'wallpaper' && (
+              <div className="flex gap-2">
+                  <button onClick={handleBatchDownload} disabled={isProcessing || wpImages.length === 0} className={`px-3 md:px-4 py-2 rounded-xl font-medium text-xs md:text-sm shadow-lg flex items-center gap-2 disabled:opacity-50 transition-all duration-300 active:scale-95 ${theme.primaryBtnBg}`}>
+                      {isProcessing ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
+                      <span className="hidden sm:inline">批量下载</span>
+                  </button>
+              </div>
+            )}
       </header>
       )}
 
@@ -1386,6 +2301,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                   onChange={setMode}
                   options={[
                     { value: 'wallpaper', label: '单张生成' },
+                    { value: 'grid', label: '九宫格' },
                     { value: 'scatter', label: '随机散布' },
                   ]}
                 />
@@ -1394,21 +2310,447 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
               <div className="flex-1 overflow-y-auto p-4 md:px-6 md:pt-6 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:pb-6 space-y-5 no-scrollbar">
                   {/* 上传图片（仅桌面端设置区显示；移动端直接点击预览区或列表上传） */}
                   <div className="hidden lg:block">
-                    <CollapsibleSection title="上传图片" isDark={isDark} noDivider>
+                    <CollapsibleSection
+                      title={mode === 'grid' ? `上传图片 (${gridImages.length}/9)` : '上传图片'}
+                      isDark={isDark}
+                      noDivider
+                    >
                       <div
-                        onClick={() => fileInputRef.current?.click()}
-                        className={`border border-dashed ${isDark ? 'border-white/15 hover:border-white/30' : 'border-black/15 hover:border-black/30'} rounded-[12px] p-4 flex flex-col items-center justify-center text-center cursor-pointer ${theme.btnBg} transition-colors gap-1.5 group`}
+                        onClick={() => {
+                          if (mode === 'grid' && gridImages.length >= 9) return;
+                          fileInputRef.current?.click();
+                        }}
+                        className={`border border-dashed ${isDark ? 'border-white/15 hover:border-white/30' : 'border-black/15 hover:border-black/30'} rounded-[12px] p-4 flex flex-col items-center justify-center text-center ${mode === 'grid' && gridImages.length >= 9 ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'} ${theme.btnBg} transition-colors gap-1.5 group`}
                       >
                         <div className={`p-2 rounded-full ${isDark ? 'bg-white/[0.08]' : 'bg-black/[0.05]'}`}>
                           <Upload size={17} strokeWidth={1.75} className={theme.textMain} />
                         </div>
                         <div className="flex flex-col">
-                          <span className={`text-xs font-semibold ${theme.textMain}`}>点击添加图片</span>
-                          <span className="text-[10px] opacity-50 mt-0.5">支持 JPG、PNG、WebP 格式</span>
+                          <span className={`text-xs font-semibold ${theme.textMain}`}>
+                            {mode === 'grid' && gridImages.length >= 9 ? '已满 9 张图片' : '点击添加图片'}
+                          </span>
+                          <span className="text-[10px] opacity-50 mt-0.5">
+                            {mode === 'grid' ? '最多 9 张，支持拖拽调整顺序' : '支持 JPG、PNG、WebP 格式'}
+                          </span>
                         </div>
                       </div>
                     </CollapsibleSection>
                   </div>
+
+                  {/* 九宫格模式控制 */}
+                  {mode === 'grid' && (
+                      <>
+                        <CollapsibleSection
+                          title="输出尺寸"
+                          isDark={isDark}
+                          noDivider
+                          className={isDesktopViewport ? `pt-4 border-t ${theme.border}` : ''}
+                        >
+                            <div className="grid grid-cols-3 gap-2">
+                                {WALLPAPER_SIZES.map((size) => {
+                                    const isActive = wpSize.id === size.id;
+                                    const currentW = isActive ? wpSize.w : size.w;
+                                    const currentH = isActive ? wpSize.h : size.h;
+                                    const ratio = currentW / currentH;
+                                    const isLandscape = ratio >= 1;
+                                    return (
+                                        <button
+                                            key={size.id}
+                                            onClick={() => handleSizeClick(size)}
+                                            className={`w-full h-[60px] px-2 rounded-[8px] text-[11px] font-semibold transition-colors flex flex-col items-center justify-center gap-1.5
+                                                ${isActive
+                                                    ? theme.activeTab
+                                                    : `${theme.btnBg} ${theme.textMain}`
+                                                }
+                                            `}
+                                        >
+                                            <div className="w-4 h-4 flex items-center justify-center shrink-0">
+                                                <div
+                                                    className={`border-[1.5px] rounded-[1.5px] transition-all ${isActive ? 'border-current' : 'border-current opacity-40'}`}
+                                                    style={{
+                                                        aspectRatio: `${ratio}`,
+                                                        width: isLandscape ? '100%' : 'auto',
+                                                        height: !isLandscape ? '100%' : 'auto'
+                                                    }}
+                                                />
+                                            </div>
+                                            <span className="whitespace-nowrap leading-none font-mono">{size.id}</span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </CollapsibleSection>
+
+                        <CollapsibleSection title="单张比例" isDark={isDark} contentClassName="pt-3">
+                            <div className="grid grid-cols-3 gap-2">
+                                {GRID_TILE_ASPECTS.map((preset) => {
+                                    const isActive = gridTileAspect === preset.id;
+                                    const isLandscape = preset.ratio >= 1;
+                                    return (
+                                        <button
+                                            key={preset.id}
+                                            type="button"
+                                            onClick={() => handleGridTileAspectChange(preset.id)}
+                                            className={`w-full h-[64px] px-1.5 rounded-[8px] text-[11px] font-semibold transition-colors flex flex-col items-center justify-center gap-1
+                                                ${isActive ? theme.activeTab : `${theme.btnBg} ${theme.textMain}`}
+                                            `}
+                                        >
+                                            <div className="w-4 h-4 flex items-center justify-center shrink-0">
+                                                <div
+                                                    className={`border-[1.5px] rounded-[1.5px] transition-all ${isActive ? 'border-current' : 'border-current opacity-40'}`}
+                                                    style={{
+                                                        aspectRatio: `${preset.ratio}`,
+                                                        width: isLandscape ? '100%' : 'auto',
+                                                        height: !isLandscape ? '100%' : 'auto',
+                                                    }}
+                                                />
+                                            </div>
+                                            <span className="whitespace-nowrap leading-none font-mono text-[10px]">{preset.label}</span>
+                                            <span className="whitespace-nowrap leading-none text-[9px] opacity-60">{preset.sub}</span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </CollapsibleSection>
+
+                        <CollapsibleSection
+                          title="大图背景"
+                          isDark={isDark}
+                          contentClassName="pt-3 space-y-2.5"
+                          rightExtra={
+                            gridBgMode === 'image' && gridBgImg ? (
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => gridBgInputRef.current?.click()}
+                                  className={`text-[10px] px-2 py-1 rounded-[7px] transition-colors flex items-center gap-1 ${theme.btnBg}`}
+                                  title="更换自定义背景图"
+                                >
+                                  <Upload size={10} /> 更换
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setIsCroppingGridBg(true)}
+                                  className={`text-[10px] px-2 py-1 rounded-[7px] transition-colors flex items-center gap-1 ${theme.btnBg}`}
+                                >
+                                  <Crop size={10} /> 裁切背景
+                                </button>
+                              </div>
+                            ) : gridBgMode === 'gridImage' && activeGridBgSourceImage ? (
+                              <div className="flex items-center gap-1.5">
+                                {gridBgSelectedCropForId === activeGridBgSourceImage.id && gridBgSelectedCroppedImg && (
+                                  <button
+                                    type="button"
+                                    onClick={resetGridSelectedBgCrop}
+                                    className="text-[10px] px-2 py-1 rounded-[7px] text-red-400 hover:bg-red-500/10 transition-colors"
+                                    title="重置背景裁切"
+                                  >
+                                    重置
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setIsCroppingGridSelectedBg(true)}
+                                  className={`text-[10px] px-2 py-1 rounded-[7px] transition-colors flex items-center gap-1 ${theme.btnBg}`}
+                                >
+                                  <Crop size={10} /> {gridBgSelectedCropForId === activeGridBgSourceImage.id && gridBgSelectedCroppedImg ? '重裁背景' : '裁切背景'}
+                                </button>
+                              </div>
+                            ) : null
+                          }
+                        >
+                            <LiquidSegmented
+                              isDark={isDark}
+                              fullWidth={true}
+                              size="sm"
+                              value={gridBgMode === 'solid' ? 'solid' : 'images'}
+                              onChange={(val) => {
+                                if (val === 'solid') {
+                                  setGridBgMode('solid');
+                                } else {
+                                  const preferred =
+                                    lastGridImageBgTypeRef.current === 'image' && gridBgImg
+                                      ? 'image'
+                                      : 'gridImage';
+                                  setGridBgMode(preferred);
+                                }
+                              }}
+                              options={[
+                                { value: 'solid', label: '纯色' },
+                                { value: 'images', label: '图片' },
+                              ]}
+                            />
+
+                            {/* 紧凑且高度一致的容器，减少留白并确保两页切换不跳动 */}
+                            <div className="h-[188px] lg:h-[174px] flex flex-col justify-between overflow-hidden">
+                              {gridBgMode === 'solid' ? (
+                                <>
+                                  <div className="space-y-2.5 pt-0.5">
+                                    <div className="flex items-center justify-between">
+                                      <span className="text-xs opacity-75">纯色背景</span>
+                                      <GlassColorPicker
+                                        value={gridBgColor}
+                                        onChange={setGridBgColor}
+                                        isDark={isDark}
+                                      />
+                                    </div>
+                                    <div className="grid grid-cols-6 gap-1.5">
+                                      {[
+                                        '#f4f4f2', '#ffffff', '#ebe6dc', '#d8d2c5', '#f3e6e4', '#e3ebe6',
+                                        '#141416', '#1f242d', '#2b2123', '#252d28', '#3a332c', '#000000',
+                                      ].map((swatch) => {
+                                        const isSwActive = gridBgColor.toLowerCase() === swatch;
+                                        return (
+                                          <button
+                                            key={swatch}
+                                            type="button"
+                                            onClick={() => setGridBgColor(swatch)}
+                                            className={`h-7 rounded-[7px] border transition-transform active:scale-95 ${
+                                              isSwActive
+                                                ? isDark ? 'border-white scale-105 shadow-sm' : 'border-[#141416] scale-105 shadow-sm'
+                                                : isDark ? 'border-white/15 opacity-80 hover:opacity-100' : 'border-black/15 opacity-80 hover:opacity-100'
+                                            }`}
+                                            style={{ backgroundColor: swatch }}
+                                            title={swatch}
+                                          />
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                  <p className="text-[11px] opacity-45 leading-snug">
+                                    纯色作为九宫格底色，图片透明区域将直接透出当前底色。
+                                  </p>
+                                </>
+                              ) : (
+                                <>
+                                  <div className="pt-0.5 min-h-0">
+                                    <input
+                                      type="file"
+                                      ref={gridBgInputRef}
+                                      className="hidden"
+                                      onChange={handleGridBgUpload}
+                                      accept="image/*"
+                                    />
+                                    <div className="grid grid-cols-5 gap-1.5">
+                                      {gridImages.slice(0, 9).map((img, idx) => {
+                                        const selected =
+                                          gridBgMode === 'gridImage' &&
+                                          (gridBgImageId || gridImages[0]?.id) === img.id;
+                                        return (
+                                          <button
+                                            key={img.id}
+                                            type="button"
+                                            onClick={() => {
+                                              lastGridImageBgTypeRef.current = 'gridImage';
+                                              setGridBgMode('gridImage');
+                                              if (img.id !== gridBgImageId) {
+                                                setGridBgImageId(img.id);
+                                                if (gridBgSelectedCropForId && gridBgSelectedCropForId !== img.id) {
+                                                  resetGridSelectedBgCrop();
+                                                }
+                                              }
+                                            }}
+                                            className={`relative aspect-square rounded-[7px] overflow-hidden border-2 transition-all ${
+                                              selected
+                                                ? isDark ? 'border-white scale-[1.03]' : 'border-[#141416] scale-[1.03]'
+                                                : 'border-transparent opacity-65 hover:opacity-100'
+                                            }`}
+                                            title={`使用第 ${idx + 1} 张作为背景`}
+                                          >
+                                            <img src={img.previewSrc || img.src} alt={img.name} decoding="async" className="w-full h-full object-cover" />
+                                            <span className="absolute top-0.5 left-0.5 bg-black/65 text-white text-[8px] font-bold font-mono leading-none px-1 py-0.5 rounded-[3px]">
+                                              {idx + 1}
+                                            </span>
+                                          </button>
+                                        );
+                                      })}
+
+                                      {gridBgImg && gridBgOriginalSrc ? (
+                                        <div
+                                          role="button"
+                                          tabIndex={0}
+                                          onClick={() => {
+                                            lastGridImageBgTypeRef.current = 'image';
+                                            setGridBgMode('image');
+                                          }}
+                                          onKeyDown={(e) => {
+                                            if (e.key === 'Enter' || e.key === ' ') {
+                                              e.preventDefault();
+                                              lastGridImageBgTypeRef.current = 'image';
+                                              setGridBgMode('image');
+                                            }
+                                          }}
+                                          className={`group/custombg relative aspect-square rounded-[7px] overflow-hidden border-2 cursor-pointer transition-all ${
+                                            gridBgMode === 'image'
+                                              ? isDark ? 'border-white scale-[1.03]' : 'border-[#141416] scale-[1.03]'
+                                              : 'border-transparent opacity-70 hover:opacity-100'
+                                          }`}
+                                          title="使用上传的自定义背景图"
+                                        >
+                                          <img
+                                            src={gridBgCroppedSrc || gridBgOriginalSrc}
+                                            alt="自定义背景"
+                                            decoding="async"
+                                            className="w-full h-full object-cover pointer-events-none"
+                                          />
+                                          <span className="absolute top-0.5 left-0.5 bg-black/65 text-white text-[8px] font-bold leading-none px-1 py-0.5 rounded-[3px] pointer-events-none">
+                                            自
+                                          </span>
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              if (gridBgOriginalSrc && gridBgOriginalSrc.startsWith('blob:')) URL.revokeObjectURL(gridBgOriginalSrc);
+                                              if (gridBgCroppedSrc && gridBgCroppedSrc.startsWith('blob:')) URL.revokeObjectURL(gridBgCroppedSrc);
+                                              setGridBgImg(null);
+                                              setGridBgOriginalSrc(null);
+                                              setGridBgCroppedSrc(null);
+                                              setGridBgCrop(undefined);
+                                              lastGridImageBgTypeRef.current = 'gridImage';
+                                              setGridBgMode('gridImage');
+                                            }}
+                                            className="absolute top-0.5 right-0.5 w-3.5 h-3.5 rounded-[4px] bg-black/75 text-white flex items-center justify-center opacity-80 hover:opacity-100 hover:bg-red-500 transition-all"
+                                            title="移除自定义背景图"
+                                            aria-label="移除自定义背景图"
+                                          >
+                                            <X size={9} />
+                                          </button>
+                                        </div>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() => gridBgInputRef.current?.click()}
+                                          className={`aspect-square rounded-[7px] border border-dashed ${
+                                            isDark ? 'border-white/20 hover:border-white/40' : 'border-black/20 hover:border-black/40'
+                                          } ${theme.btnBg} flex flex-col items-center justify-center gap-0.5 transition-all hover:opacity-90 active:scale-95`}
+                                          title="上传自定义背景图"
+                                          aria-label="上传自定义背景图"
+                                        >
+                                          <Upload size={13} className="opacity-75" />
+                                          <span className="text-[8px] leading-none opacity-65">上传</span>
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  <div className={`space-y-1.5 pt-1 ${gridImages.length === 0 && !gridBgImg ? 'opacity-40 pointer-events-none' : ''}`}>
+                                    <div className="flex justify-between text-[11px] opacity-70">
+                                      <span>背景模糊</span>
+                                      <span className="font-mono">{gridBgBlur}px</span>
+                                    </div>
+                                    <input
+                                      type="range"
+                                      min="0"
+                                      max="60"
+                                      step="1"
+                                      value={gridBgBlur}
+                                      onChange={(e) => setGridBgBlur(parseInt(e.target.value))}
+                                      className={rangeCls}
+                                    />
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                        </CollapsibleSection>
+
+                        <CollapsibleSection
+                          title="网格与样式"
+                          isDark={isDark}
+                          contentClassName="pt-3 space-y-5"
+                        >
+                            <div className="space-y-5">
+                                <div className="space-y-2">
+                                    <div className="flex justify-between text-[11px] opacity-70">
+                                        <span>图片大小</span>
+                                        <span className="font-mono">{Math.round(gridScale * 100)}%</span>
+                                    </div>
+                                    <input
+                                        type="range"
+                                        min="0.5"
+                                        max="1.0"
+                                        step="0.01"
+                                        value={gridScale}
+                                        onChange={(e) => setGridScale(parseFloat(e.target.value))}
+                                        className={rangeCls}
+                                    />
+                                </div>
+
+                                <div className="space-y-2">
+                                    <div className="flex justify-between text-[11px] opacity-70">
+                                        <span>图片间距</span>
+                                        <span className="font-mono">{gridGap}px</span>
+                                    </div>
+                                    <input
+                                        type="range"
+                                        min="0"
+                                        max="100"
+                                        step="1"
+                                        value={gridGap}
+                                        onChange={(e) => setGridGap(parseInt(e.target.value))}
+                                        className={rangeCls}
+                                    />
+                                </div>
+
+                                <div className="space-y-2">
+                                    <div className="flex justify-between text-[11px] opacity-70">
+                                        <span>圆角</span>
+                                        <span className="font-mono">{gridRadius}px</span>
+                                    </div>
+                                    <input
+                                        type="range"
+                                        min="0"
+                                        max="100"
+                                        step="1"
+                                        value={gridRadius}
+                                        onChange={(e) => setGridRadius(parseInt(e.target.value))}
+                                        className={rangeCls}
+                                    />
+                                </div>
+
+                                {/* 阴影设置 */}
+                                <div>
+                                    <div className="flex justify-between text-xs font-bold opacity-75 mb-3">
+                                        <span>图片阴影</span>
+                                    </div>
+                                    <div className="space-y-4">
+                                        <div className="space-y-2">
+                                            <div className="flex justify-between text-[11px] opacity-65">
+                                                <span>阴影强度</span>
+                                                <span className="font-mono tabular-nums">{Math.round(gridShadow * 100)}%</span>
+                                            </div>
+                                            <input type="range" min="0" max="1" step="0.05" value={gridShadow} onChange={(e) => setGridShadow(parseFloat(e.target.value))} className={rangeCls} />
+                                        </div>
+                                        <div className="space-y-2">
+                                            <div className="flex justify-between text-[11px] opacity-65">
+                                                <span>模糊程度</span>
+                                                <span className="font-mono tabular-nums">{gridShadowBlur}px</span>
+                                            </div>
+                                            <input type="range" min="0" max="80" step="1" value={gridShadowBlur} onChange={(e) => setGridShadowBlur(parseInt(e.target.value))} className={rangeCls} />
+                                        </div>
+                                        <div className="space-y-2">
+                                            <div className="flex justify-between text-[11px] opacity-65">
+                                                <span>水平偏移</span>
+                                                <span className="font-mono tabular-nums">{gridShadowX}px</span>
+                                            </div>
+                                            <input type="range" min="-50" max="50" step="1" value={gridShadowX} onChange={(e) => setGridShadowX(parseInt(e.target.value))} className={rangeCls} />
+                                        </div>
+                                        <div className="space-y-2">
+                                            <div className="flex justify-between text-[11px] opacity-65">
+                                                <span>垂直偏移</span>
+                                                <span className="font-mono tabular-nums">{gridShadowY}px</span>
+                                            </div>
+                                            <input type="range" min="-50" max="50" step="1" value={gridShadowY} onChange={(e) => setGridShadowY(parseInt(e.target.value))} className={rangeCls} />
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </CollapsibleSection>
+
+                        <div className="text-[10px] opacity-40 pt-1 text-center">
+                            提示：点击预览区图片或下方缩略图选中后可裁切，拖拽列表可调整排列顺序。
+                        </div>
+                      </>
+                  )}
                   
                   {/* 随机散布模式控制 */}
                   {mode === 'scatter' && (
@@ -1560,14 +2902,14 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                                     <div className="space-y-4">
                                         <div className="space-y-2">
                                             <div className="flex justify-between text-[11px] opacity-65">
-                                                <span>强度</span>
+                                                <span>阴影强度</span>
                                                 <span className="font-mono tabular-nums">{Math.round(scatterShadow * 100)}%</span>
                                             </div>
                                             <input type="range" min="0" max="1" step="0.05" value={scatterShadow} onChange={(e) => setScatterShadow(parseFloat(e.target.value))} className={rangeCls} />
                                         </div>
                                         <div className="space-y-2">
                                             <div className="flex justify-between text-[11px] opacity-65">
-                                                <span>模糊</span>
+                                                <span>模糊程度</span>
                                                 <span className="font-mono tabular-nums">{scatterShadowBlur}px</span>
                                             </div>
                                             <input type="range" min="0" max="100" step="1" value={scatterShadowBlur} onChange={(e) => setScatterShadowBlur(parseInt(e.target.value))} className={rangeCls} />
@@ -1693,14 +3035,14 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                                     <div className="space-y-4">
                                         <div className="space-y-2">
                                             <div className="flex justify-between text-[11px] opacity-65">
-                                                <span>强度</span>
+                                                <span>阴影强度</span>
                                                 <span className="font-mono tabular-nums">{Math.round(wpShadow * 100)}%</span>
                                             </div>
                                             <input type="range" min="0" max="1" step="0.05" value={wpShadow} onChange={(e) => setWpShadow(parseFloat(e.target.value))} className={rangeCls} />
                                         </div>
                                         <div className="space-y-2">
                                             <div className="flex justify-between text-[11px] opacity-65">
-                                                <span>模糊</span>
+                                                <span>模糊程度</span>
                                                 <span className="font-mono tabular-nums">{wpShadowBlur}px</span>
                                             </div>
                                             <input type="range" min="0" max="100" step="1" value={wpShadowBlur} onChange={(e) => setWpShadowBlur(parseInt(e.target.value))} className={rangeCls} />
@@ -1771,24 +3113,35 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                        : '0px',
                  }}
                />
-               {/* Action Button */}
+               {/* Preview Header Row (matches PolaroidFrameGenerator so preview never overlaps button) */}
                {embedded && (
-                 <div className="flex absolute top-[calc(0.75rem+env(safe-area-inset-top,0px))] right-3 lg:top-5 lg:right-5 z-30 pointer-events-none">
+                 <div className="relative z-20 w-full flex items-center justify-between px-3 pt-[calc(0.65rem+env(safe-area-inset-top,0px))] pb-1.5 lg:px-8 lg:pt-6 lg:pb-2 shrink-0">
+                   <span className={`text-xs font-semibold tracking-wide ${theme.textMain} opacity-70`}>
+                     {mode === 'wallpaper'
+                       ? `图片预览${wpImages.length > 0 ? ` (${wpImages.length})` : ''}`
+                       : mode === 'grid'
+                         ? `九宫格预览${gridImages.length > 0 ? ` (${gridImages.length}/9)` : ''}`
+                         : `散布预览${scatterImages.length > 0 ? ` (${scatterImages.length})` : ''}`}
+                   </span>
                    <button
                      type="button"
                      onClick={handleBatchDownload}
-                     disabled={isProcessing || (mode === 'wallpaper' && wpImages.length === 0) || (mode === 'scatter' && scatterImages.length === 0)}
-                     className={`pointer-events-auto px-3 lg:px-3.5 py-2 rounded-[9px] font-medium text-xs flex items-center gap-1.5 disabled:opacity-45 active:scale-95 ${theme.primaryBtnBg}`}
+                     disabled={mode !== 'wallpaper' || isProcessing || wpImages.length === 0}
+                     aria-hidden={mode !== 'wallpaper'}
+                     tabIndex={mode !== 'wallpaper' ? -1 : undefined}
+                     className={`px-3.5 py-1.5 rounded-[8px] font-medium text-xs flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed active:scale-95 ${theme.primaryBtnBg} ${
+                       mode !== 'wallpaper' ? 'invisible pointer-events-none' : ''
+                     }`}
                    >
                      {isProcessing ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-                     <span>{mode === 'scatter' ? '下载 4K 壁纸' : '批量下载'}</span>
+                     <span>批量下载</span>
                    </button>
                  </div>
                )}
 
                {/* Content Area */}
-               <div className={`flex-1 w-full min-h-0 relative z-10 flex items-center justify-center px-2.5 pb-2.5 sm:px-4 sm:pb-4 lg:p-8 ${
-                 hasImages ? 'pt-[calc(3.25rem+env(safe-area-inset-top,0px))]' : 'pt-[calc(0.625rem+env(safe-area-inset-top,0px))]'
+               <div className={`flex-1 w-full min-h-0 relative z-10 flex items-center justify-center px-2.5 pb-2.5 sm:px-4 sm:pb-4 lg:px-8 lg:pb-6 ${
+                 embedded ? 'pt-1 lg:pt-2' : 'pt-3 lg:pt-6'
                }`}>
                    {hasImages ? (
                        mode === 'wallpaper' ? (
@@ -1865,6 +3218,152 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                                   </div>
                                </div>
                            </div>
+                       ) : mode === 'grid' ? (
+                           /* Interactive Fluid Preview for Grid (九宫格) Mode */
+                           <div className="flex items-center justify-center h-full w-full">
+                               <div
+                                  ref={gridPreviewBoxRef}
+                                  className="relative transition-[aspect-ratio] duration-300 group/canvas overflow-hidden rounded-xl select-none"
+                                  style={{
+                                      maxHeight: '100%',
+                                      maxWidth: '100%',
+                                      aspectRatio: `${wpSize.w}/${wpSize.h}`,
+                                      boxShadow: '0 10px 30px -5px rgba(0, 0, 0, 0.3)',
+                                  }}
+                                  onPointerDown={(e) => {
+                                    if ((e.target as HTMLElement | null)?.closest('button')) return;
+                                    // Tap on empty background area keeps current selection or ignores
+                                  }}
+                               >
+                                  {/* Double-buffered Background Canvases for smooth crossfade when switching selected background */}
+                                  <canvas
+                                     ref={(node) => {
+                                       gridBgCanvasARef.current = node;
+                                       if (activeGridBgLayer === 0) canvasRef.current = node;
+                                     }}
+                                     width={previewDims.w}
+                                     height={previewDims.h}
+                                     className={`w-full h-full object-contain block pointer-events-none transition-opacity duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                                       activeGridBgLayer === 0 ? 'opacity-100 relative z-[2]' : 'opacity-0 absolute inset-0 z-[1]'
+                                     }`}
+                                  />
+                                  <canvas
+                                     ref={(node) => {
+                                       gridBgCanvasBRef.current = node;
+                                       if (activeGridBgLayer === 1) canvasRef.current = node;
+                                     }}
+                                     width={previewDims.w}
+                                     height={previewDims.h}
+                                     className={`w-full h-full object-contain block pointer-events-none transition-opacity duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                                       activeGridBgLayer === 1 ? 'opacity-100 relative z-[2]' : 'opacity-0 absolute inset-0 z-[1]'
+                                     }`}
+                                  />
+
+                                  {/* Interactive Fluid Spring-Animated 3x3 Tiles (0 React re-renders during drag) */}
+                                  {gridPreviewBoxSize.w > 0 && gridPreviewBoxSize.h > 0 && (() => {
+                                    const boxW = gridPreviewBoxSize.w;
+                                    const boxH = gridPreviewBoxSize.h;
+                                    const { tileW, tileH, gap, startX, startY, scaleUnit } = computeGridLayout(
+                                      boxW,
+                                      boxH,
+                                      gridTileAspectRatio,
+                                      gridScale,
+                                      gridGap
+                                    );
+                                    const visibleItems = gridImages.slice(0, 9);
+                                    gridLayoutRef.current.tileW = tileW;
+                                    gridLayoutRef.current.tileH = tileH;
+                                    gridLayoutRef.current.gap = gap;
+                                    gridLayoutRef.current.startX = startX;
+                                    gridLayoutRef.current.startY = startY;
+                                    gridLayoutRef.current.count = visibleItems.length;
+
+                                    const radiusPx = Math.min(tileW / 2, tileH / 2, gridRadius * scaleUnit);
+                                    const dropShadowCss =
+                                      gridShadow > 0
+                                        ? `drop-shadow(${gridShadowX * scaleUnit}px ${gridShadowY * scaleUnit}px ${Math.max(0, gridShadowBlur * scaleUnit * 0.55)}px rgba(0,0,0,${gridShadow}))`
+                                        : 'none';
+
+                                    return (
+                                      <div className="absolute inset-0 z-10 overflow-hidden">
+                                        {visibleItems.map((item, index) => {
+                                          const col = index % 3;
+                                          const row = Math.floor(index / 3);
+                                          const slotX = startX + col * (tileW + gap);
+                                          const slotY = startY + row * (tileH + gap);
+                                          const hasMatchingCrop = Boolean(
+                                            item.cropState &&
+                                            Math.abs(item.cropState.aspectRatio - gridTileAspectRatio) <= 0.01 &&
+                                            (item.croppedPreviewSrc || item.croppedSrc)
+                                          );
+                                          const tileSrc = hasMatchingCrop
+                                            ? (item.croppedPreviewSrc || item.croppedSrc || item.src)
+                                            : (item.previewSrc || item.src);
+
+                                          return (
+                                            <GridPreviewTile
+                                              key={item.id}
+                                              id={item.id}
+                                              name={item.name}
+                                              index={index}
+                                              tileSrc={tileSrc}
+                                              slotX={slotX}
+                                              slotY={slotY}
+                                              tileW={tileW}
+                                              tileH={tileH}
+                                              radiusPx={radiusPx}
+                                              dropShadowCss={dropShadowCss}
+                                              isSelected={item.id === activeGridId}
+                                              isDragged={draggedGridId === item.id}
+                                              onDragStartTile={handleGridTileDragStart}
+                                              onDragMoveTile={handleGridTileDragMove}
+                                              onDragEndTile={handleGridTileDragEnd}
+                                            />
+                                          );
+                                        })}
+                                      </div>
+                                    );
+                                  })()}
+
+                                  {/* Grid Overlay Controls */}
+                                  <div className="absolute bottom-4 right-4 flex gap-2 z-40">
+                                      {activeGridImage && (
+                                        <div className="transition-all duration-300 opacity-100 scale-100">
+                                          <button
+                                            type="button"
+                                            onClick={(e) => { e.stopPropagation(); setCroppingGridId(activeGridImage.id); }}
+                                            className="p-2.5 bg-black/50 text-white rounded-full hover:bg-black/70 transition-colors backdrop-blur-sm shadow-lg border border-white/10"
+                                            title="裁切选中图片"
+                                          >
+                                            <Crop size={16} />
+                                          </button>
+                                        </div>
+                                      )}
+
+                                      <div className="transition-all duration-300 delay-75 opacity-100 scale-100">
+                                          <button
+                                              type="button"
+                                              onClick={handleGridDownload}
+                                              className="p-2.5 bg-black/50 text-white rounded-full hover:bg-black/70 transition-colors backdrop-blur-sm shadow-lg border border-white/10"
+                                              title="下载图片"
+                                          >
+                                              <Download size={16} />
+                                          </button>
+                                      </div>
+
+                                      <div className="transition-all duration-300 delay-150 opacity-100 scale-100">
+                                          <button
+                                              type="button"
+                                              onClick={handleGridPreview}
+                                              className="p-2.5 bg-black/50 text-white rounded-full hover:bg-black/70 transition-colors backdrop-blur-sm shadow-lg border border-white/10"
+                                              title="全屏预览"
+                                          >
+                                              <Maximize size={16} />
+                                          </button>
+                                      </div>
+                                  </div>
+                               </div>
+                           </div>
                        ) : (
                            /* Canvas Container for Scatter Mode */
                            <div className="flex items-center justify-center h-full w-full">
@@ -1904,7 +3403,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                                           <button 
                                               onClick={handleScatterDownload}
                                               className="p-2.5 bg-black/50 text-white rounded-full hover:bg-black/70 transition-colors backdrop-blur-sm shadow-lg border border-white/10"
-                                              title="下载壁纸"
+                                              title="下载图片"
                                           >
                                               <Download size={16} />
                                           </button>
@@ -1931,7 +3430,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                        >
                            <Layout size={64} className="mb-4" strokeWidth={1} />
                            <p className="text-sm font-medium">点击上传图片以生成预览</p>
-                           <p className="text-xs opacity-65 mt-1">支持多图批量添加</p>
+                           <p className="text-xs opacity-65 mt-1">{mode === 'grid' ? '最多可上传 9 张图片合成九宫格' : '支持多图批量添加'}</p>
                        </div>
                    )}
                </div>
@@ -1941,15 +3440,24 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                  const desktopItems =
                    mode === 'scatter'
                      ? scatterImages.map((img) => ({ id: img.id, src: img.src, name: img.name }))
-                     : wpImages.map((img) => ({ id: img.id, src: img.src, name: img.name }));
-                 const activeDesktopId = mode === 'scatter' ? activeScatterId : activeWpId;
+                     : mode === 'grid'
+                       ? gridImages.map((img) => ({ id: img.id, src: img.croppedPreviewSrc || img.croppedSrc || img.previewSrc || img.src, name: img.name }))
+                       : wpImages.map((img) => ({ id: img.id, src: img.src, name: img.name }));
+                 const activeDesktopId =
+                   mode === 'scatter' ? activeScatterId : mode === 'grid' ? activeGridId : activeWpId;
+                 const handleDesktopReorder =
+                   mode === 'scatter'
+                     ? reorderScatterImagesByIds
+                     : mode === 'grid'
+                       ? reorderGridImagesByIds
+                       : reorderWpImagesByIds;
                  return (
                    <div className={`hidden lg:flex relative z-10 w-full pl-4 pr-3 py-2.5 border-t ${theme.border} items-center gap-0 shrink-0 overflow-hidden`}>
                      <div className="flex-1 min-w-0 flex items-center gap-2 overflow-x-auto no-scrollbar pr-3">
                        <MotionReorderGroup
                          axis="x"
                          values={desktopItems.map((img) => img.id)}
-                         onReorder={mode === 'scatter' ? reorderScatterImagesByIds : reorderWpImagesByIds}
+                         onReorder={handleDesktopReorder}
                          className="flex items-center gap-2 list-none m-0 p-0"
                        >
                          {desktopItems.map((img, idx) => (
@@ -1980,6 +3488,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                              onClick={() => {
                                if (desktopThumbDragHappenedRef.current) return;
                                if (mode === 'scatter') setActiveScatterId(img.id);
+                               else if (mode === 'grid') setActiveGridId(img.id);
                                else setActiveWpId(img.id);
                              }}
                              className={`group/thumb relative shrink-0 w-12 h-12 rounded-[8px] overflow-hidden border-2 cursor-grab active:cursor-grabbing select-none transition-colors ${
@@ -2021,9 +3530,13 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                      <div className={`relative z-20 shrink-0 flex items-center gap-2 pl-2.5 border-l ${theme.border}`}>
                        <button
                          type="button"
-                         onClick={() => fileInputRef.current?.click()}
-                         className={`shrink-0 w-12 h-12 rounded-[8px] border border-dashed ${theme.border} ${theme.btnBg} flex items-center justify-center opacity-80 hover:opacity-100 transition-opacity`}
-                         title="继续添加图片"
+                         onClick={() => {
+                           if (mode === 'grid' && gridImages.length >= 9) return;
+                           fileInputRef.current?.click();
+                         }}
+                         disabled={mode === 'grid' && gridImages.length >= 9}
+                         className={`shrink-0 w-12 h-12 rounded-[8px] border border-dashed ${theme.border} ${theme.btnBg} flex items-center justify-center opacity-80 hover:opacity-100 disabled:opacity-35 disabled:cursor-not-allowed transition-opacity`}
+                         title={mode === 'grid' ? `继续添加图片 (${gridImages.length}/9)` : '继续添加图片'}
                          aria-label="继续添加图片"
                        >
                          <Upload size={16} />
@@ -2053,20 +3566,37 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                            name: img.name,
                            badgeText: String(idx + 1),
                          }))
-                       : wpImages.map((img, idx) => ({
-                           id: img.id,
-                           thumbSrc: img.src,
-                           name: img.name,
-                           badgeText: String(idx + 1),
-                         }))
+                       : mode === 'grid'
+                         ? gridImages.map((img, idx) => ({
+                             id: img.id,
+                             thumbSrc: img.croppedPreviewSrc || img.croppedSrc || img.previewSrc || img.src,
+                             name: img.name,
+                             badgeText: String(idx + 1),
+                           }))
+                         : wpImages.map((img, idx) => ({
+                             id: img.id,
+                             thumbSrc: img.src,
+                             name: img.name,
+                             badgeText: String(idx + 1),
+                           }))
                    }
-                   activeId={mode === 'scatter' ? activeScatterId : activeWpId}
+                   activeId={mode === 'scatter' ? activeScatterId : mode === 'grid' ? activeGridId : activeWpId}
                    onSelect={(id) => {
                      if (mode === 'scatter') setActiveScatterId(id);
+                     else if (mode === 'grid') setActiveGridId(id);
                      else setActiveWpId(id);
                    }}
-                   onReorderIds={mode === 'scatter' ? reorderScatterImagesByIds : reorderWpImagesByIds}
-                   onUploadClick={() => fileInputRef.current?.click()}
+                   onReorderIds={
+                     mode === 'scatter'
+                       ? reorderScatterImagesByIds
+                       : mode === 'grid'
+                         ? reorderGridImagesByIds
+                         : reorderWpImagesByIds
+                   }
+                   onUploadClick={() => {
+                     if (mode === 'grid' && gridImages.length >= 9) return;
+                     fileInputRef.current?.click();
+                   }}
                    onRemoveId={removeActiveModeImageById}
                    isOpen={isMobileQueueOpen}
                    onToggleOpen={setIsMobileQueueOpen}

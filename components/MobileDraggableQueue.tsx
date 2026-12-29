@@ -406,7 +406,16 @@ export const MobileDraggableQueue: React.FC<MobileDraggableQueueProps> = ({
 
   return (
     <>
-      <div className="lg:hidden absolute bottom-0 inset-x-0 z-30 flex flex-col items-center pointer-events-none">
+      <div
+        className="lg:hidden absolute bottom-0 inset-x-0 z-30 flex flex-col items-center pointer-events-none"
+        onTouchStart={(e) => e.stopPropagation()}
+        onTouchMove={(e) => e.stopPropagation()}
+        onTouchEnd={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+        onMouseMove={(e) => e.stopPropagation()}
+        onMouseUp={(e) => e.stopPropagation()}
+        onWheel={(e) => e.stopPropagation()}
+      >
         <AnimatePresence mode="wait" initial={false}>
           {isOpen ? (
             <motion.div
