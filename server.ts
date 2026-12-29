@@ -105,7 +105,11 @@ function makeProxyUrl(mediaUrl: string): string {
   return `/api/twitter-gif/media?url=${encodeURIComponent(mediaUrl)}`;
 }
 
-async function fetchJsonWithTimeout(url: string, timeoutMs = 9000): Promise<any | null> {
+type FetchJsonResult =
+  | { ok: true; data: any }
+  | { ok: false; reason: 'http' | 'network'; status?: number };
+
+async function fetchJsonWithTimeout(url: string, timeoutMs = 9000): Promise<FetchJsonResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -116,20 +120,27 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 9000): Promise<any 
         Accept: 'application/json',
       },
     });
-    if (!resp.ok) return null;
-    return await resp.json();
+    if (!resp.ok) return { ok: false, reason: 'http', status: resp.status };
+    const data = await resp.json();
+    return { ok: true, data };
   } catch {
-    return null;
+    return { ok: false, reason: 'network' };
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function resolveFromFxTwitter(ref: ParsedTweetRef): Promise<ResolvedTweetGifResponse | null> {
+type ResolveOutcome =
+  | { kind: 'found'; data: ResolvedTweetGifResponse }
+  | { kind: 'empty' }
+  | { kind: 'network_error' };
+
+async function resolveFromFxTwitter(ref: ParsedTweetRef): Promise<ResolveOutcome> {
   const apiUrl = `https://api.fxtwitter.com/${encodeURIComponent(ref.screenName)}/status/${encodeURIComponent(ref.statusId)}`;
-  const data = await fetchJsonWithTimeout(apiUrl);
-  const tweet = data?.tweet;
-  if (!tweet) return null;
+  const fetched = await fetchJsonWithTimeout(apiUrl);
+  if (!fetched.ok) return fetched.reason === 'network' ? { kind: 'network_error' } : { kind: 'empty' };
+  const tweet = fetched.data?.tweet;
+  if (!tweet) return { kind: 'empty' };
 
   const rawMediaList: any[] = Array.isArray(tweet.media?.all)
     ? tweet.media.all
@@ -156,21 +167,26 @@ async function resolveFromFxTwitter(ref: ParsedTweetRef): Promise<ResolvedTweetG
     });
   });
 
-  if (items.length === 0) return null;
+  if (items.length === 0) return { kind: 'empty' };
 
   return {
-    statusId: ref.statusId,
-    authorName: String(tweet.author?.name || ''),
-    authorHandle: String(tweet.author?.screen_name || ref.screenName),
-    text: String(tweet.text || ''),
-    items,
+    kind: 'found',
+    data: {
+      statusId: ref.statusId,
+      authorName: String(tweet.author?.name || ''),
+      authorHandle: String(tweet.author?.screen_name || ref.screenName),
+      text: String(tweet.text || ''),
+      items,
+    },
   };
 }
 
-async function resolveFromVxTwitter(ref: ParsedTweetRef): Promise<ResolvedTweetGifResponse | null> {
+async function resolveFromVxTwitter(ref: ParsedTweetRef): Promise<ResolveOutcome> {
   const apiUrl = `https://api.vxtwitter.com/${encodeURIComponent(ref.screenName)}/status/${encodeURIComponent(ref.statusId)}`;
-  const data = await fetchJsonWithTimeout(apiUrl);
-  if (!data || !Array.isArray(data.media_extended)) return null;
+  const fetched = await fetchJsonWithTimeout(apiUrl);
+  if (!fetched.ok) return fetched.reason === 'network' ? { kind: 'network_error' } : { kind: 'empty' };
+  const data = fetched.data;
+  if (!data || !Array.isArray(data.media_extended)) return { kind: 'empty' };
 
   const items: ResolvedTwitterMediaItem[] = [];
   data.media_extended.forEach((m: any, idx: number) => {
@@ -191,21 +207,26 @@ async function resolveFromVxTwitter(ref: ParsedTweetRef): Promise<ResolvedTweetG
     });
   });
 
-  if (items.length === 0) return null;
+  if (items.length === 0) return { kind: 'empty' };
 
   return {
-    statusId: ref.statusId,
-    authorName: String(data.user_name || ''),
-    authorHandle: String(data.user_screen_name || ref.screenName),
-    text: String(data.text || ''),
-    items,
+    kind: 'found',
+    data: {
+      statusId: ref.statusId,
+      authorName: String(data.user_name || ''),
+      authorHandle: String(data.user_screen_name || ref.screenName),
+      text: String(data.text || ''),
+      items,
+    },
   };
 }
 
-async function resolveFromSyndication(ref: ParsedTweetRef): Promise<ResolvedTweetGifResponse | null> {
+async function resolveFromSyndication(ref: ParsedTweetRef): Promise<ResolveOutcome> {
   const apiUrl = `https://cdn.syndication.twimg.com/tweet-result?id=${encodeURIComponent(ref.statusId)}&lang=en`;
-  const data = await fetchJsonWithTimeout(apiUrl);
-  if (!data || !Array.isArray(data.mediaDetails)) return null;
+  const fetched = await fetchJsonWithTimeout(apiUrl);
+  if (!fetched.ok) return fetched.reason === 'network' ? { kind: 'network_error' } : { kind: 'empty' };
+  const data = fetched.data;
+  if (!data || !Array.isArray(data.mediaDetails)) return { kind: 'empty' };
 
   const items: ResolvedTwitterMediaItem[] = [];
   data.mediaDetails.forEach((m: any, idx: number) => {
@@ -230,14 +251,17 @@ async function resolveFromSyndication(ref: ParsedTweetRef): Promise<ResolvedTwee
     });
   });
 
-  if (items.length === 0) return null;
+  if (items.length === 0) return { kind: 'empty' };
 
   return {
-    statusId: ref.statusId,
-    authorName: String(data.user?.name || ''),
-    authorHandle: String(data.user?.screen_name || ref.screenName),
-    text: String(data.text || ''),
-    items,
+    kind: 'found',
+    data: {
+      statusId: ref.statusId,
+      authorName: String(data.user?.name || ''),
+      authorHandle: String(data.user?.screen_name || ref.screenName),
+      text: String(data.text || ''),
+      items,
+    },
   };
 }
 
@@ -252,12 +276,28 @@ function registerApiRoutes(app: express.Express) {
       return;
     }
 
-    const result =
-      (await resolveFromFxTwitter(ref)) ||
-      (await resolveFromVxTwitter(ref)) ||
-      (await resolveFromSyndication(ref));
+    const resolvers = [resolveFromFxTwitter, resolveFromVxTwitter, resolveFromSyndication];
+    let result: ResolvedTweetGifResponse | null = null;
+    let networkFailures = 0;
+
+    for (const resolver of resolvers) {
+      const outcome = await resolver(ref);
+      if (outcome.kind === 'found') {
+        result = outcome.data;
+        break;
+      }
+      if (outcome.kind === 'network_error') {
+        networkFailures += 1;
+      }
+    }
 
     if (!result) {
+      if (networkFailures === resolvers.length) {
+        res.status(502).json({
+          error: '服务器无法连接 Twitter / X 解析接口（网络超时或受限），如部署在中国大陆地域请切换至海外地域或配置代理。',
+        });
+        return;
+      }
       res.status(404).json({
         error: '未在该帖子中检测到可解析的 GIF 动图或视频，请确认帖子公开且包含动图/视频。',
       });
@@ -347,6 +387,10 @@ function registerApiRoutes(app: express.Express) {
     } finally {
       clearTimeout(timer);
     }
+  });
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API 接口不存在' });
   });
 }
 

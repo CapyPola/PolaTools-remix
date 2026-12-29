@@ -53,6 +53,7 @@ import {
   videoElementToGif,
   gifFramesToVideoBlob,
 } from '../utils/gifCodec';
+import { resolveTweetInBrowser } from '../utils/twitterClientResolve';
 
 declare global {
   interface Window {
@@ -269,6 +270,7 @@ interface TwitterMediaItem {
   height?: number;
   durationMs?: number;
   proxyUrl: string;
+  isDirectSource?: boolean;
 }
 
 interface TwitterResolveData {
@@ -277,6 +279,7 @@ interface TwitterResolveData {
   authorHandle: string;
   text: string;
   items: TwitterMediaItem[];
+  resolvedViaBrowser?: boolean;
 }
 
 interface SourceImageFrame {
@@ -358,6 +361,7 @@ const GifStudio: React.FC<GifStudioProps> = ({ onBack, isDark, embedded = false 
   twBusyItemIdRef.current = twBusyItemId;
   const twResolveEpochRef = useRef(0);
   const twVideoRef = useRef<HTMLVideoElement>(null);
+  const [twVideoNoCorsIds, setTwVideoNoCorsIds] = useState<Record<string, boolean>>({});
 
   // --- Mode 2: Video -> GIF ---
   const [videoFile, setVideoFile] = useState<File | null>(null);
@@ -625,7 +629,15 @@ const GifStudio: React.FC<GifStudioProps> = ({ onBack, isDark, embedded = false 
       });
     } catch (err) {
       if (twResolveEpochRef.current === epoch) {
-        setNoticeMsg(err instanceof Error ? err.message : '转换 Twitter 动图失败');
+        const msg = err instanceof Error ? err.message : '';
+        const isCorsTaint =
+          (err instanceof DOMException && err.name === 'SecurityError') ||
+          /tainted|cross-origin|insecure/i.test(msg);
+        setNoticeMsg(
+          isCorsTaint
+            ? '浏览器直连视频受跨域限制，无法截帧导出 GIF；左侧预览仍可正常观看。'
+            : msg || '转换 Twitter 动图失败'
+        );
       }
     } finally {
       if (twBusyItemIdRef.current === itemId) {
@@ -647,6 +659,7 @@ const GifStudio: React.FC<GifStudioProps> = ({ onBack, isDark, embedded = false 
     setTwProgress(0);
     setNoticeMsg(null);
     setIsResolvingTweet(true);
+    setTwVideoNoCorsIds({});
     setTwResultsMap((prev) => {
       Object.values(prev).forEach((entry) => {
         if (entry?.url) URL.revokeObjectURL(entry.url);
@@ -654,18 +667,60 @@ const GifStudio: React.FC<GifStudioProps> = ({ onBack, isDark, embedded = false 
       return {};
     });
 
-    try {
-      const resp = await fetch(`/api/twitter-gif/resolve?url=${encodeURIComponent(trimmed)}`);
-      const payload = await resp.json();
-      if (!resp.ok) {
-        throw new Error(payload?.error || '解析帖子失败');
-      }
-      setTweetData(payload as TwitterResolveData);
+    const applyResolvedData = (resolved: TwitterResolveData) => {
+      setTweetData(resolved);
       setSelectedTweetIdx(0);
-      const firstItem = (payload as TwitterResolveData).items[0];
+      const firstItem = resolved.items[0];
       if (firstItem?.width && firstItem.width > 0) {
         setTwWidth(Math.min(720, Math.max(240, firstItem.width)));
       }
+    };
+
+    try {
+      let shouldFallbackToBrowser = false;
+      let serverErrMsg: string | null = null;
+
+      try {
+        const resp = await fetch(`/api/twitter-gif/resolve?url=${encodeURIComponent(trimmed)}`);
+        const rawText = await resp.text();
+        let payload: any = null;
+        let isJson = false;
+        try {
+          payload = rawText ? JSON.parse(rawText) : null;
+          isJson = payload !== null && typeof payload === 'object';
+        } catch {
+          isJson = false;
+        }
+
+        if (resp.ok && isJson && Array.isArray(payload.items)) {
+          applyResolvedData(payload as TwitterResolveData);
+          return;
+        }
+
+        // If server explicitly rejected URL format, surface error directly
+        if (resp.status === 400 && isJson && payload?.error) {
+          serverErrMsg = payload.error;
+        } else if (resp.status === 404 && isJson && payload?.error && payload.error.includes('未在该帖子')) {
+          serverErrMsg = payload.error;
+        } else {
+          // HTML fallback (static host), 502/503/504 (Shanghai blocked), or unknown /api route -> fallback to browser VPN
+          shouldFallbackToBrowser = true;
+          serverErrMsg = isJson && payload?.error ? payload.error : null;
+        }
+      } catch {
+        shouldFallbackToBrowser = true;
+      }
+
+      if (shouldFallbackToBrowser) {
+        const browserRes = await resolveTweetInBrowser(trimmed);
+        if (browserRes.ok) {
+          applyResolvedData(browserRes.data);
+          return;
+        }
+        throw new Error(browserRes.error || serverErrMsg || '解析失败，请确认当前设备已开启 VPN。');
+      }
+
+      throw new Error(serverErrMsg || '解析帖子失败，请检查链接格式。');
     } catch (err) {
       setTweetData(null);
       setNoticeMsg(err instanceof Error ? err.message : '解析失败，请检查链接格式');
@@ -1933,16 +1988,31 @@ const GifStudio: React.FC<GifStudioProps> = ({ onBack, isDark, embedded = false 
                           <div className="relative flex-1 min-h-0 flex items-center justify-center p-2 pt-0 sm:p-3 sm:pt-0 overflow-hidden">
                             <CleanVideoPlayer
                               ref={twVideoRef}
-                              key={selectedTwitterItem.proxyUrl}
+                              key={`${selectedTwitterItem.proxyUrl}-${twVideoNoCorsIds[selectedTwitterItem.id] ? 'nocors' : 'cors'}`}
                               src={selectedTwitterItem.proxyUrl}
                               poster={selectedTwitterItem.thumbnailUrl}
+                              crossOrigin={
+                                selectedTwitterItem.isDirectSource && !twVideoNoCorsIds[selectedTwitterItem.id]
+                                  ? 'anonymous'
+                                  : undefined
+                              }
                               isDark={isDark}
                               loop
                               muted
                               autoPlay
                               playsInline
+                              onError={() => {
+                                if (
+                                  selectedTwitterItem.isDirectSource &&
+                                  !twVideoNoCorsIds[selectedTwitterItem.id]
+                                ) {
+                                  const id = selectedTwitterItem.id;
+                                  setTwVideoNoCorsIds((prev) => ({ ...prev, [id]: true }));
+                                }
+                              }}
                               onLoadedData={() => {
                                 const id = selectedTwitterItem.id;
+                                if (twVideoNoCorsIds[id]) return;
                                 if (!twResultsMapRef.current[id] && !twBusyItemIdRef.current) {
                                   void generateTwitterGifFromPlayer();
                                 }
