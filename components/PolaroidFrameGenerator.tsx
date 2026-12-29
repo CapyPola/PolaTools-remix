@@ -95,11 +95,18 @@ const FONTS = [
   { name: 'Sans', value: 'sans-serif' },
 ];
 
-// Helper to convert hex to rgba
+// Helper to convert hex (#rgb or #rrggbb) to rgba
 const hexToRgba = (hex: string, alpha: number) => {
-    const r = parseInt(hex.slice(1, 3), 16);
-    const g = parseInt(hex.slice(3, 5), 16);
-    const b = parseInt(hex.slice(5, 7), 16);
+    const clean = hex.trim();
+    if (!clean.startsWith('#')) return clean;
+    let body = clean.slice(1);
+    if (body.length === 3) {
+        body = body.split('').map((c) => c + c).join('');
+    }
+    if (body.length !== 6) return `rgba(255, 255, 255, ${alpha})`;
+    const r = parseInt(body.slice(0, 2), 16);
+    const g = parseInt(body.slice(2, 4), 16);
+    const b = parseInt(body.slice(4, 6), 16);
     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 };
 
@@ -579,9 +586,12 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
       finalCtx.drawImage(canvas, fgX, fgY, targetW, targetH);
       finalCtx.restore();
 
-      // 4. Draw Signature Text directly (single pass, native font weight to prevent
-      // iOS Safari faux-bold double/overlapping text artifacts).
-      if (signatureText) {
+      // 4. Draw Signature Text via an isolated offscreen canvas at native weight:
+      // - Avoids iOS Safari faux-bold double-layer overlap (native font weight only)
+      // - Avoids iOS Safari/WebKit ignoring `globalAlpha` on `fillText` with `shadowBlur`
+      // - Matches CSS group `opacity` 1:1 (shadow does not darken semi-transparent glyphs)
+      const safeSigOpacity = Math.max(0, Math.min(1, Number(signatureOpacity)));
+      if (signatureText && safeSigOpacity > 0) {
         await document.fonts.ready;
 
         const fontScale = OUTPUT_SIZE / 4096;
@@ -597,21 +607,83 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
         const textY = Math.round(centerY);
 
         const textShadowBlur = Math.max(4, computedFontSize * 0.15);
+        const pad = Math.ceil(textShadowBlur * 3 + computedFontSize * 0.25);
 
         finalCtx.save();
-        finalCtx.globalAlpha = signatureOpacity;
         finalCtx.font = fontStr;
         finalCtx.textAlign = 'center';
         finalCtx.textBaseline = 'middle';
-        if (shadowOpacity > 0) {
-          finalCtx.shadowColor = `rgba(0, 0, 0, ${shadowOpacity * 0.6})`;
-          finalCtx.shadowBlur = textShadowBlur;
-          finalCtx.shadowOffsetX = 0;
-          finalCtx.shadowOffsetY = textShadowBlur * 0.2;
-        }
-        finalCtx.fillStyle = signatureColor;
-        finalCtx.fillText(signatureText, textX, textY);
+        const metrics = finalCtx.measureText(signatureText);
         finalCtx.restore();
+
+        const halfW = Math.ceil(
+          Math.max(
+            metrics.width / 2,
+            metrics.actualBoundingBoxLeft || 0,
+            metrics.actualBoundingBoxRight || 0
+          )
+        ) + pad;
+        const halfH = Math.ceil(
+          Math.max(
+            computedFontSize * 0.9,
+            metrics.actualBoundingBoxAscent || 0,
+            metrics.actualBoundingBoxDescent || 0
+          )
+        ) + pad;
+
+        const textCanvasW = Math.max(1, Math.min(OUTPUT_SIZE * 2, halfW * 2));
+        const textCanvasH = Math.max(1, Math.min(OUTPUT_SIZE, halfH * 2));
+
+        const textCanvas = document.createElement('canvas');
+        const tCtx = resetCanvas(textCanvas, textCanvasW, textCanvasH);
+        if (tCtx) {
+          tCtx.save();
+          tCtx.globalAlpha = 1;
+          tCtx.font = fontStr;
+          tCtx.textAlign = 'center';
+          tCtx.textBaseline = 'middle';
+          if (shadowOpacity > 0) {
+            tCtx.shadowColor = `rgba(0, 0, 0, ${shadowOpacity * 0.6})`;
+            tCtx.shadowBlur = textShadowBlur;
+            tCtx.shadowOffsetX = 0;
+            tCtx.shadowOffsetY = textShadowBlur * 0.2;
+          }
+          tCtx.fillStyle = hexToRgba(signatureColor, 1);
+          tCtx.fillText(signatureText, textCanvasW / 2, textCanvasH / 2);
+          tCtx.restore();
+
+          // Bake group opacity directly into pixel alpha so iOS WebKit cannot
+          // ignore `globalAlpha` during text/shadow or GPU blit compositing.
+          let bakedAlpha = false;
+          if (safeSigOpacity < 0.999) {
+            try {
+              const imgData = tCtx.getImageData(0, 0, textCanvasW, textCanvasH);
+              const px = imgData.data;
+              for (let i = 3; i < px.length; i += 4) {
+                if (px[i] > 0) {
+                  px[i] = Math.round(px[i] * safeSigOpacity);
+                }
+              }
+              tCtx.putImageData(imgData, 0, 0);
+              bakedAlpha = true;
+            } catch {
+              bakedAlpha = false;
+            }
+          }
+
+          finalCtx.save();
+          finalCtx.globalAlpha = bakedAlpha ? 1 : safeSigOpacity;
+          finalCtx.shadowColor = 'transparent';
+          finalCtx.shadowBlur = 0;
+          finalCtx.shadowOffsetX = 0;
+          finalCtx.shadowOffsetY = 0;
+          finalCtx.drawImage(
+            textCanvas,
+            Math.round(textX - textCanvasW / 2),
+            Math.round(textY - textCanvasH / 2)
+          );
+          finalCtx.restore();
+        }
       }
 
       const blob = await new Promise<Blob | null>((resolve) => {
