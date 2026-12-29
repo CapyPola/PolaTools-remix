@@ -1391,7 +1391,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                 />
               </div>
 
-              <div className="flex-1 overflow-y-auto p-4 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:p-6 lg:pb-6 space-y-5 no-scrollbar">
+              <div className="flex-1 overflow-y-auto p-4 md:px-6 md:pt-6 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:pb-6 space-y-5 no-scrollbar">
                   {/* 上传图片（仅桌面端设置区显示；移动端直接点击预览区或列表上传） */}
                   <div className="hidden lg:block">
                     <CollapsibleSection title="上传图片" isDark={isDark} noDivider>

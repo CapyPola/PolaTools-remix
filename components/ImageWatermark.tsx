@@ -958,7 +958,7 @@ const ImageWatermark: React.FC<ImageWatermarkProps> = ({ onBack, isDark, embedde
                       <input type="file" multiple ref={fileInputRef} className="hidden" onChange={handleImageUpload} accept="image/*" />
                    </div>
                    
-                   <div className="flex-1 overflow-y-auto p-3 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] lg:pb-3 space-y-1.5 custom-scrollbar">
+                   <div className="flex-1 overflow-y-auto p-3 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:pb-3 space-y-1.5 custom-scrollbar">
                       {images.length === 0 ? (
                          <div className="h-full flex flex-col items-center justify-center opacity-40 p-4 text-center">
                             <ImageIcon size={28} className="mb-2" />
@@ -993,7 +993,7 @@ const ImageWatermark: React.FC<ImageWatermarkProps> = ({ onBack, isDark, embedde
                 </div>
  
                 <div className={`absolute inset-0 flex flex-col transition-all duration-300 overflow-y-auto custom-scrollbar ${activeTab === 'layers' ? 'opacity-100 z-10 translate-x-0' : 'opacity-0 z-0 translate-x-4 pointer-events-none'}`}>
-                    <div className="p-4 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:p-5 lg:pb-5 space-y-4">
+                    <div className="p-4 md:px-5 md:pt-5 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:pb-5 space-y-4">
                     <CollapsibleSection
                       title="图层"
                       isDark={isDark}

@@ -161,7 +161,7 @@ const IpQuery: React.FC<IpQueryProps> = ({ onBack, isDark }) => {
       </header>
 
       {/* MAIN CONTENT */}
-      <main className="flex-1 overflow-y-auto p-4 md:p-6 custom-scrollbar relative">
+      <main className="flex-1 overflow-y-auto p-4 md:px-6 md:pt-6 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:pb-6 custom-scrollbar relative">
         <div className="max-w-5xl mx-auto space-y-6">
             
             {/* SEARCH BAR */}

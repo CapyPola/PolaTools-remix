@@ -517,7 +517,7 @@ const GlassGenerator: React.FC<GlassGeneratorProps> = ({ onBack, isDark, embedde
             className={`w-full md:w-[340px] ${UNIFIED_SETTINGS_WIDTH} box-border h-[45%] md:h-full flex flex-col border-t md:border-t-0 md:border-r ${flatDividerClass(isDark)} overflow-hidden order-2 md:order-1 ${theme.text}`}
             style={glassPanelStyle(isDark)}
          >
-            <div className="flex-1 overflow-y-auto p-4 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:p-5 md:pb-5 no-scrollbar">
+            <div className="flex-1 overflow-y-auto p-4 md:px-5 md:pt-5 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:pb-5 no-scrollbar">
                <Controls
                   settings={settings}
                   updateSetting={updateSetting}

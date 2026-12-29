@@ -697,7 +697,7 @@ const ImageConverter: React.FC<ImageConverterProps> = ({ onBack, isDark, embedde
               style={glassPreviewStyle(isDark)}
             />
           </div>
-          <div className="relative z-10 grow shrink-0 lg:flex-1 lg:shrink lg:min-h-0 flex flex-col lg:overflow-y-auto p-3 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] sm:p-4 sm:pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] lg:p-0 mobile-no-scrollbar custom-scrollbar">
+          <div className="relative z-10 grow shrink-0 lg:flex-1 lg:shrink lg:min-h-0 flex flex-col lg:overflow-y-auto p-3 sm:px-4 sm:pt-4 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:p-0 mobile-no-scrollbar custom-scrollbar">
           {embedded && (
             <div className="flex items-center justify-between px-1 pb-3 lg:px-8 lg:pt-6 lg:pb-2 shrink-0 gap-2">
               <span className={`text-xs font-semibold tracking-wide ${theme.textMain} opacity-70`}>

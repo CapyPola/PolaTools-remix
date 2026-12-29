@@ -403,7 +403,7 @@ const Base64Converter: React.FC<Base64ConverterProps> = ({ onBack, isDark, embed
                     </div>
 
                     {/* PREVIEW */}
-                    <div className="flex-1 flex flex-col rounded-none overflow-hidden pb-[calc(4.25rem+env(safe-area-inset-bottom,0px))] lg:pb-0">
+                    <div className="flex-1 flex flex-col rounded-none overflow-hidden pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:pb-0">
                         <div className={`h-12 border-b ${theme.border} flex items-center justify-between px-4 shrink-0`}>
                             <span className={`text-xs font-bold ${theme.textSecondary}`}>图片预览</span>
                             <button 

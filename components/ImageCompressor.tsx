@@ -583,7 +583,7 @@ const ImageCompressor: React.FC<ImageCompressorProps> = ({ onBack, isDark, embed
             className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col order-2 lg:order-1 border-t lg:border-t-0 lg:border-r ${theme.border} max-h-[48%] lg:max-h-none lg:h-full overflow-y-auto no-scrollbar rounded-none`}
             style={panelStyle}
           >
-            <div className="p-4 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:p-5 lg:pb-5 space-y-4">
+            <div className="p-4 md:px-5 md:pt-5 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:pb-5 space-y-4">
               <CollapsibleSection title={`图片队列 · ${images.length}`} isDark={isDark} noDivider>
                 <div className="flex gap-2">
                   <button

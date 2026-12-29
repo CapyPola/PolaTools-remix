@@ -512,7 +512,7 @@ const FilmReciprocityCalculator: React.FC<FilmReciprocityCalculatorProps> = ({ o
         </aside>
 
         {/* RIGHT: RESULT & TIMER */}
-        <div className="flex-1 flex flex-col gap-0 lg:overflow-y-auto custom-scrollbar pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] lg:pb-0 rounded-none" style={glassPreviewStyle(isDark)}>
+        <div className="flex-1 flex flex-col gap-0 lg:overflow-y-auto custom-scrollbar pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:pb-0 rounded-none" style={glassPreviewStyle(isDark)}>
             
             {/* RESULT CARD */}
             <div className={`flex-1 rounded-none overflow-hidden flex flex-col relative transition-all duration-300 ${calculatedTime ? '' : 'opacity-80'}`}>

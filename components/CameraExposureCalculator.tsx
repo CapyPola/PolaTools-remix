@@ -719,7 +719,7 @@ const CameraExposureCalculator: React.FC<CameraExposureCalculatorProps> = ({ onB
           </aside>
 
           {/* RIGHT: RESULT — sits directly centered on preview surface without nested card box */}
-          <div className="flex-1 flex flex-col items-center justify-center px-4 pt-6 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:p-10 lg:pb-10 lg:overflow-y-auto no-scrollbar min-w-0 relative" style={glassPreviewStyle(isDark)}>
+          <div className="flex-1 flex flex-col items-center justify-center px-4 pt-6 md:px-10 md:pt-10 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:pb-10 lg:overflow-y-auto no-scrollbar min-w-0 relative" style={glassPreviewStyle(isDark)}>
               <section className="w-full max-w-lg flex flex-col gap-7">
                  {/* Mode Tabs + Reset Button in same row */}
                  <div className="flex items-center justify-between lg:justify-center gap-2 w-full">

@@ -219,7 +219,7 @@ const PolaroidCalculator: React.FC<PolaroidCalculatorProps> = ({ onBack, isDark,
       )}
 
       {/* MAIN CONTENT */}
-      <main className="flex-1 overflow-y-auto px-4 md:px-10 pt-[calc(1.5rem+env(safe-area-inset-top,0px))] pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:py-12 mobile-no-scrollbar custom-scrollbar relative" style={glassPreviewStyle(isDark)}>
+      <main className="flex-1 overflow-y-auto px-4 md:px-10 pt-[calc(1.5rem+env(safe-area-inset-top,0px))] md:pt-12 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:pb-12 mobile-no-scrollbar custom-scrollbar relative" style={glassPreviewStyle(isDark)}>
         <div className="max-w-2xl mx-auto space-y-8 animate-in fade-in duration-300">
             
             {/* INPUT SECTION — sits directly on module background (no extra nested card box) */}

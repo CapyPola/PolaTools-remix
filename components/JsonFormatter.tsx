@@ -338,7 +338,7 @@ const JsonFormatter: React.FC<JsonFormatterProps> = ({ onBack, isDark, embedded 
                    </button>
                </div>
 
-               <div className={`flex-1 overflow-auto custom-scrollbar relative pb-[calc(4.25rem+env(safe-area-inset-bottom,0px))] lg:pb-0 ${theme.bgInput}`}>
+               <div className={`flex-1 overflow-auto custom-scrollbar relative pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:pb-0 ${theme.bgInput}`}>
                   {error ? (
                       <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center animate-in fade-in zoom-in-95 duration-200">
                           <div className="w-12 h-12 bg-red-500/10 rounded-full flex items-center justify-center text-red-500 mb-4 border border-red-500/20">

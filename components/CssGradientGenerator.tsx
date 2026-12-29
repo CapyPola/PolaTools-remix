@@ -139,7 +139,7 @@ const CssGradientGenerator: React.FC<{ onBack: () => void; isDark: boolean; embe
               className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col order-2 lg:order-1 lg:border-r ${divider} border-t lg:border-t-0 overflow-hidden`}
               style={panelStyle}
             >
-               <div className="flex-1 overflow-y-auto mobile-no-scrollbar custom-scrollbar p-4 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:p-5 lg:pb-5 space-y-4">
+               <div className="flex-1 overflow-y-auto mobile-no-scrollbar custom-scrollbar p-4 md:px-5 md:pt-5 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:pb-5 space-y-4">
                   <CollapsibleSection title="基础设置" isDark={isDark} noDivider contentClassName="pt-3 space-y-4">
                       <LiquidSegmented
                         value={type}

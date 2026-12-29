@@ -9,6 +9,9 @@ const UNIFIED_BLUR = 'blur(32px) saturate(180%)';
 // Shared desktop settings panel width across all tool pages
 export const UNIFIED_SETTINGS_WIDTH = 'lg:w-[340px] xl:w-[360px] shrink-0';
 
+// Unified bottom clearance for scrollable panels while MobileNavDock (< lg) is visible
+export const MOBILE_DOCK_SAFE_PB = 'pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))]';
+
 export const glassHomeCardStyle = (isDark: boolean): CSSProperties => ({
   backgroundColor: isDark ? 'rgba(24, 24, 28, 0.56)' : 'rgba(255, 255, 255, 0.24)',
   backdropFilter: UNIFIED_BLUR,

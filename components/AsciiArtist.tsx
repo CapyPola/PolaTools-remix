@@ -1304,7 +1304,7 @@ const AsciiArtist: React.FC<AsciiArtistProps> = ({ onBack, isDark, embedded = fa
           </div>
 
           {/* Scrollable Settings */}
-          <div className="flex-1 overflow-y-auto no-scrollbar p-4 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] lg:p-5 lg:pb-5 space-y-4">
+          <div className="flex-1 overflow-y-auto no-scrollbar p-4 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:p-5 lg:pb-5 space-y-4">
             {activeTab === 'ascii' && (
               <>
                 <CollapsibleSection title="字符库" isDark={isDark} noDivider defaultOpen>
