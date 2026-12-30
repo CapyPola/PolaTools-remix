@@ -31,6 +31,7 @@ import {
 import { CollapsibleSection } from './CollapsibleSection';
 import { LiquidSegmented } from './LiquidSegmented';
 import { GlassColorPicker } from './GlassColorPicker';
+import { MobileDraggableQueue } from './MobileDraggableQueue';
 import {
   CONVERT_FORMATS,
   ICO_AVAILABLE_SIZES,
@@ -70,6 +71,21 @@ interface ConvertItem {
   error?: string;
 }
 
+interface CachedConvertEntry {
+  itemId: string;
+  blob: Blob;
+  previewBlob: Blob;
+  width: number;
+  height: number;
+  origW: number;
+  origH: number;
+  ext: string;
+  bytes: number;
+}
+
+const MAX_CONVERT_CACHE_ENTRIES = 72;
+const MAX_CONVERT_CACHE_BYTES = 128 * 1024 * 1024;
+
 const CHECKER_BG_STYLE = {
   backgroundImage:
     'url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAMUlEQVQ4T2NkYGAQYcAP3uCTZhw1gGGYhAGBZIA/nYDCgBDAm9BGDWAAjyQc6GkKDADLnyDweK7sJWAAAAAASUVORK5CYII=")',
@@ -100,33 +116,135 @@ const ImageConverter: React.FC<ImageConverterProps> = ({ onBack, isDark, embedde
   const [icoFit, setIcoFit] = useState<'contain' | 'cover'>('contain');
   const [icoRadiusPct, setIcoRadiusPct] = useState(0);
 
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [isMobileQueueOpen, setIsMobileQueueOpen] = useState(true);
+  const [mobileQueueCutPx, setMobileQueueCutPx] = useState(0);
+  const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
   const [isDragging, setIsDragging] = useState(false);
   const [isZipping, setIsZipping] = useState(false);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
   const [isPreviewVisible, setIsPreviewVisible] = useState(false);
-  const [avifSupported, setAvifSupported] = useState(true);
+  const [avifSupported, setAvifSupported] = useState(() =>
+    typeof document !== 'undefined' ? canvasSupportsMime('image/avif') : false
+  );
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const itemsRef = useRef<ConvertItem[]>([]);
   const convertSeqRef = useRef(0);
+  const decodedImgCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const resultCacheRef = useRef<Map<string, CachedConvertEntry>>(new Map());
+  const resultCacheBytesRef = useRef<number>(0);
   itemsRef.current = items;
+
+  const clearConversionCaches = useCallback(() => {
+    decodedImgCacheRef.current.clear();
+    resultCacheRef.current.clear();
+    resultCacheBytesRef.current = 0;
+  }, []);
+
+  const deleteItemFromCaches = useCallback((itemId: string) => {
+    decodedImgCacheRef.current.delete(itemId);
+    const cache = resultCacheRef.current;
+    for (const [key, entry] of cache.entries()) {
+      if (entry.itemId === itemId) {
+        resultCacheBytesRef.current = Math.max(0, resultCacheBytesRef.current - entry.bytes);
+        cache.delete(key);
+      }
+    }
+  }, []);
+
+  const getCachedConversion = useCallback((key: string): CachedConvertEntry | null => {
+    const cache = resultCacheRef.current;
+    const hit = cache.get(key);
+    if (!hit) return null;
+    // Refresh LRU recency
+    cache.delete(key);
+    cache.set(key, hit);
+    return hit;
+  }, []);
+
+  const setCachedConversion = useCallback((key: string, entry: CachedConvertEntry) => {
+    if (entry.bytes > MAX_CONVERT_CACHE_BYTES * 0.5) return;
+    const cache = resultCacheRef.current;
+    const existing = cache.get(key);
+    if (existing) {
+      resultCacheBytesRef.current = Math.max(0, resultCacheBytesRef.current - existing.bytes);
+      cache.delete(key);
+    }
+    cache.set(key, entry);
+    resultCacheBytesRef.current += entry.bytes;
+
+    while (cache.size > MAX_CONVERT_CACHE_ENTRIES || resultCacheBytesRef.current > MAX_CONVERT_CACHE_BYTES) {
+      const oldestKey = cache.keys().next().value;
+      if (!oldestKey) break;
+      const oldest = cache.get(oldestKey);
+      if (oldest) {
+        resultCacheBytesRef.current = Math.max(0, resultCacheBytesRef.current - oldest.bytes);
+      }
+      cache.delete(oldestKey);
+    }
+  }, []);
 
   useEffect(() => {
     setAvifSupported(canvasSupportsMime('image/avif'));
+    const onResize = () => setIsDesktopViewport(window.innerWidth >= 1024);
+    window.addEventListener('resize', onResize, { passive: true });
     return () => {
+      window.removeEventListener('resize', onResize);
+      clearConversionCaches();
       itemsRef.current.forEach((it) => {
         URL.revokeObjectURL(it.sourceUrl);
         if (it.convertedUrl) URL.revokeObjectURL(it.convertedUrl);
       });
     };
-  }, []);
+  }, [clearConversionCaches]);
+
+  useEffect(() => {
+    if (items.length === 0) {
+      if (activeId !== null) setActiveId(null);
+      return;
+    }
+    if (!activeId || !items.some((it) => it.id === activeId)) {
+      setActiveId(items[0].id);
+    }
+  }, [items, activeId]);
+
+  useEffect(() => {
+    if (!avifSupported && targetFormat === 'avif') {
+      setTargetFormat('webp');
+    }
+  }, [avifSupported, targetFormat]);
+
+  const visibleFormats = CONVERT_FORMATS.filter((fmt) => fmt.id !== 'avif' || avifSupported);
+  const activeItem = items.find((it) => it.id === activeId) || items[0] || null;
 
   const currentMeta = CONVERT_FORMATS.find((f) => f.id === targetFormat) || CONVERT_FORMATS[0];
   const quality =
     targetFormat === 'jpeg' || targetFormat === 'webp' || targetFormat === 'avif'
       ? qualityMap[targetFormat]
       : 0.80;
+
+  const buildCacheKey = useCallback(
+    (itemId: string) => {
+      if (targetFormat === 'ico') {
+        return `${itemId}::ico::${icoSizes.join(',')}_${icoFit}_${icoRadiusPct}`;
+      }
+      if (targetFormat === 'png' || targetFormat === 'svg') {
+        return `${itemId}::${targetFormat}::${scale}`;
+      }
+      if (targetFormat === 'bmp') {
+        return `${itemId}::bmp::${scale}_${bgColor}`;
+      }
+      if (targetFormat === 'jpeg') {
+        return `${itemId}::jpeg::${scale}_${quality.toFixed(2)}_${bgColor}`;
+      }
+      return `${itemId}::${targetFormat}::${scale}_${quality.toFixed(2)}`;
+    },
+    [targetFormat, quality, scale, bgColor, icoSizes, icoFit, icoRadiusPct]
+  );
 
   const theme = {
     textMain: isDark ? 'text-white/85' : 'text-[#141416]',
@@ -145,16 +263,59 @@ const ImageConverter: React.FC<ImageConverterProps> = ({ onBack, isDark, embedde
       if (list.length === 0) return;
 
       setNoticeMsg(null);
-      setItems((prev) =>
-        prev.map((it) =>
-          list.some((t) => t.id === it.id) ? { ...it, status: 'converting', error: undefined } : it
-        )
-      );
+
+      const hits = new Map<string, CachedConvertEntry>();
+      const uncached: { item: ConvertItem; cacheKey: string }[] = [];
 
       for (const item of list) {
+        const cacheKey = buildCacheKey(item.id);
+        const cached = getCachedConversion(cacheKey);
+        if (cached) {
+          hits.set(item.id, cached);
+        } else {
+          uncached.push({ item, cacheKey });
+        }
+      }
+
+      const uncachedIds = new Set(uncached.map((u) => u.item.id));
+      setItems((prev) =>
+        prev.map((it) => {
+          const cached = hits.get(it.id);
+          if (cached) {
+            const previewUrl = URL.createObjectURL(cached.previewBlob);
+            if (it.convertedUrl) URL.revokeObjectURL(it.convertedUrl);
+            return {
+              ...it,
+              origW: cached.origW || it.origW,
+              origH: cached.origH || it.origH,
+              convertedUrl: previewUrl,
+              convertedBlob: cached.blob,
+              convertedExt: cached.ext,
+              convertedW: cached.width,
+              convertedH: cached.height,
+              status: 'done',
+              error: undefined,
+            };
+          }
+          if (uncachedIds.has(it.id)) {
+            return { ...it, status: 'converting', error: undefined };
+          }
+          return it;
+        })
+      );
+
+      if (uncached.length === 0) return;
+
+      for (const { item, cacheKey } of uncached) {
         if (convertSeqRef.current !== seq) return;
-        const img = await loadHtmlImage(item.sourceUrl);
-        if (convertSeqRef.current !== seq) return;
+        let img = decodedImgCacheRef.current.get(item.id) || null;
+        if (!img || !img.complete || img.naturalWidth === 0) {
+          img = await loadHtmlImage(item.sourceUrl);
+          if (convertSeqRef.current !== seq) return;
+          if (img) {
+            decodedImgCacheRef.current.set(item.id, img);
+          }
+        }
 
         if (!img) {
           setItems((prev) =>
@@ -177,6 +338,23 @@ const ImageConverter: React.FC<ImageConverterProps> = ({ onBack, isDark, embedde
           });
           if (convertSeqRef.current !== seq) return;
 
+          const origW = img.naturalWidth || item.origW;
+          const origH = img.naturalHeight || item.origH;
+          const entryBytes =
+            result.blob.size + (result.previewBlob === result.blob ? 0 : result.previewBlob.size);
+
+          setCachedConversion(cacheKey, {
+            itemId: item.id,
+            blob: result.blob,
+            previewBlob: result.previewBlob,
+            width: result.width,
+            height: result.height,
+            origW,
+            origH,
+            ext: result.ext,
+            bytes: entryBytes,
+          });
+
           const previewUrl = URL.createObjectURL(result.previewBlob);
           setItems((prev) =>
             prev.map((it) => {
@@ -184,8 +362,8 @@ const ImageConverter: React.FC<ImageConverterProps> = ({ onBack, isDark, embedde
               if (it.convertedUrl) URL.revokeObjectURL(it.convertedUrl);
               return {
                 ...it,
-                origW: img.naturalWidth || it.origW,
-                origH: img.naturalHeight || it.origH,
+                origW,
+                origH,
                 convertedUrl: previewUrl,
                 convertedBlob: result.blob,
                 convertedExt: result.ext,
@@ -206,7 +384,18 @@ const ImageConverter: React.FC<ImageConverterProps> = ({ onBack, isDark, embedde
         }
       }
     },
-    [targetFormat, quality, scale, bgColor, icoSizes, icoFit, icoRadiusPct]
+    [
+      targetFormat,
+      quality,
+      scale,
+      bgColor,
+      icoSizes,
+      icoFit,
+      icoRadiusPct,
+      buildCacheKey,
+      getCachedConversion,
+      setCachedConversion,
+    ]
   );
 
   // Re-convert smoothly whenever output parameters change
@@ -268,6 +457,7 @@ const ImageConverter: React.FC<ImageConverterProps> = ({ onBack, isDark, embedde
   };
 
   const removeItem = (id: string) => {
+    deleteItemFromCaches(id);
     setItems((prev) => {
       const found = prev.find((it) => it.id === id);
       if (found) {
@@ -279,13 +469,24 @@ const ImageConverter: React.FC<ImageConverterProps> = ({ onBack, isDark, embedde
   };
 
   const clearAll = () => {
+    clearConversionCaches();
     itemsRef.current.forEach((it) => {
       URL.revokeObjectURL(it.sourceUrl);
       if (it.convertedUrl) URL.revokeObjectURL(it.convertedUrl);
     });
     setItems([]);
+    setActiveId(null);
     setNoticeMsg(null);
   };
+
+  const reorderItemsByIds = useCallback((orderedIds: string[]) => {
+    setItems((prev) => {
+      const map = new Map(prev.map((it) => [it.id, it]));
+      const reordered = orderedIds.map((id) => map.get(id)).filter((it): it is ConvertItem => Boolean(it));
+      const missing = prev.filter((it) => !orderedIds.includes(it.id));
+      return [...reordered, ...missing];
+    });
+  }, []);
 
   const toggleIcoSize = (size: IcoSize) => {
     setIcoSizes((prev) => {
@@ -375,7 +576,7 @@ const ImageConverter: React.FC<ImageConverterProps> = ({ onBack, isDark, embedde
 
   return (
     <div
-      className={`${embedded ? 'relative w-full h-full' : 'fixed inset-0 z-50'} ${theme.textMain} font-sans flex flex-col overflow-y-auto no-scrollbar lg:overflow-hidden bg-transparent`}
+      className={`${embedded ? 'relative w-full h-full' : 'fixed inset-0 z-50'} ${theme.textMain} font-sans flex flex-col overflow-hidden bg-transparent`}
       onDragOver={(e) => {
         e.preventDefault();
         setIsDragging(true);
@@ -446,76 +647,82 @@ const ImageConverter: React.FC<ImageConverterProps> = ({ onBack, isDark, embedde
         </header>
       )}
 
-      <main className="grow shrink-0 lg:min-h-0 lg:flex-1 flex flex-col lg:flex-row lg:overflow-hidden">
-        {/* LEFT SIDEBAR */}
-        <div
-          className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col border-b lg:border-b-0 lg:border-r ${theme.border} lg:overflow-y-auto no-scrollbar relative z-10 rounded-none`}
+      <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
+        <input
+          type="file"
+          multiple
+          ref={fileInputRef}
+          className="hidden"
+          onChange={handleFileChange}
+          accept="image/*,.ico,.bmp,.avif,.svg,.webp"
+        />
+
+        {/* LEFT / BOTTOM SIDEBAR (Settings) */}
+        <aside
+          className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col order-2 lg:order-1 h-[48%] lg:h-full relative overflow-hidden rounded-none border-t lg:border-t-0 lg:border-r ${theme.border}`}
           style={glassPanelStyle(isDark)}
         >
-          <div className="p-4 pt-[calc(1rem+env(safe-area-inset-top,0px))] md:p-6 lg:pt-6 space-y-5">
-            {/* 上传图片 */}
-            <CollapsibleSection title="上传图片" isDark={isDark} noDivider>
-              <div
-                onClick={() => fileInputRef.current?.click()}
-                className={`border border-dashed ${
-                  isDragging
-                    ? isDark
-                      ? 'border-white/50 bg-white/[0.12]'
-                      : 'border-black/40 bg-black/[0.08]'
-                    : isDark
-                      ? 'border-white/15 hover:border-white/30'
-                      : 'border-black/15 hover:border-black/30'
-                } rounded-[12px] p-5 flex flex-col items-center justify-center text-center cursor-pointer ${theme.btnBg} transition-colors gap-2`}
-              >
-                <div className={`p-2.5 rounded-full ${isDark ? 'bg-white/[0.08]' : 'bg-black/[0.05]'}`}>
-                  <Upload size={18} strokeWidth={1.75} className={theme.textMain} />
-                </div>
-                <div className="flex flex-col">
-                  <span className={`text-xs font-semibold ${theme.textMain}`}>点击或拖拽添加图片</span>
-                  <span className="text-[10px] opacity-50 mt-0.5">
-                    支持 PNG / JPG / WebP / ICO / BMP / AVIF / SVG / GIF
-                  </span>
-                </div>
-                <input
-                  type="file"
-                  multiple
-                  ref={fileInputRef}
-                  className="hidden"
-                  onChange={handleFileChange}
-                  accept="image/*,.ico,.bmp,.avif,.svg,.webp"
-                />
-              </div>
-            </CollapsibleSection>
+          {/* 目标格式切换固定在设置区顶部（一行按钮组，与其他页面相同样式） */}
+          <div className={`p-2.5 sm:p-3 lg:px-6 lg:py-4 border-b ${theme.border} shrink-0`}>
+            <LiquidSegmented
+              isDark={isDark}
+              fullWidth={true}
+              size="xs"
+              optionPadClass="px-0.5 sm:px-1 text-[10px] sm:text-[11px]"
+              value={targetFormat}
+              onChange={setTargetFormat}
+              options={visibleFormats.map((fmt) => ({
+                value: fmt.id,
+                label: fmt.label,
+                title: fmt.description,
+              }))}
+            />
+          </div>
 
-            {/* 目标格式 */}
-            <CollapsibleSection title="目标格式" isDark={isDark}>
-              <div className="grid grid-cols-4 gap-1.5">
-                {CONVERT_FORMATS.map((fmt) => {
-                  const active = targetFormat === fmt.id;
-                  const disabled = fmt.id === 'avif' && !avifSupported;
-                  return (
-                    <button
-                      key={fmt.id}
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => setTargetFormat(fmt.id)}
-                      className={`h-8 rounded-[8px] text-[11px] font-semibold tracking-wide transition-colors disabled:opacity-35 disabled:cursor-not-allowed ${
-                        active ? theme.primaryBtn : theme.btnBg
-                      }`}
-                      title={disabled ? '当前浏览器不支持 AVIF 编码' : fmt.description}
-                    >
-                      {fmt.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <p className={`text-[11px] opacity-55 mt-2 ${theme.textMain}`}>
-                {currentMeta.description}
-              </p>
-            </CollapsibleSection>
+          <div className="flex-1 overflow-y-auto p-4 md:px-6 md:pt-5 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:pb-6 space-y-5 no-scrollbar">
+            {/* 上传图片（仅桌面端设置区显示；移动端点击预览区或图片列表添加） */}
+            <div className="hidden lg:block">
+              <CollapsibleSection title="上传图片" isDark={isDark} noDivider>
+                <div
+                  onClick={() => fileInputRef.current?.click()}
+                  className={`border border-dashed ${
+                    isDragging
+                      ? isDark
+                        ? 'border-white/50 bg-white/[0.12]'
+                        : 'border-black/40 bg-black/[0.08]'
+                      : isDark
+                        ? 'border-white/15 hover:border-white/30'
+                        : 'border-black/15 hover:border-black/30'
+                  } rounded-[12px] p-4 flex flex-col items-center justify-center text-center cursor-pointer ${theme.btnBg} transition-colors gap-1.5`}
+                >
+                  <div className={`p-2 rounded-full ${isDark ? 'bg-white/[0.08]' : 'bg-black/[0.05]'}`}>
+                    <Upload size={17} strokeWidth={1.75} className={theme.textMain} />
+                  </div>
+                  <div className="flex flex-col">
+                    <span className={`text-xs font-semibold ${theme.textMain}`}>点击或拖拽添加图片</span>
+                    <span className="text-[10px] opacity-50 mt-0.5">
+                      支持 PNG / JPG / WebP / ICO / BMP / AVIF / SVG / GIF
+                    </span>
+                  </div>
+                </div>
+              </CollapsibleSection>
+            </div>
 
             {/* 格式参数 */}
-            <CollapsibleSection title="格式参数" isDark={isDark}>
+            <CollapsibleSection
+              title="格式参数"
+              isDark={isDark}
+              noDivider={!isDesktopViewport}
+              rightExtra={
+                <span className="text-[10px] font-mono opacity-55">
+                  {currentMeta.label}
+                </span>
+              }
+            >
+              <p className={`text-[11px] opacity-55 mb-3 ${theme.textMain}`}>
+                {currentMeta.description}
+              </p>
+
               <AnimatePresence mode="wait" initial={false}>
                 {targetFormat === 'ico' ? (
                   <motion.div
@@ -687,185 +894,333 @@ const ImageConverter: React.FC<ImageConverterProps> = ({ onBack, isDark, embedde
               </CollapsibleSection>
             )}
           </div>
-        </div>
+        </aside>
 
-        {/* RIGHT PREVIEW GRID */}
-        <div className="relative grow shrink-0 lg:flex-1 lg:shrink lg:min-h-0 min-w-0 flex flex-col min-h-[400px] rounded-none">
-          <div aria-hidden="true" className="absolute inset-0 pointer-events-none z-0">
-            <div
-              className="sticky top-0 w-full h-[var(--app-height,100dvh)] max-h-full lg:h-full"
-              style={glassPreviewStyle(isDark)}
-            />
-          </div>
-          <div className="relative z-10 grow shrink-0 lg:flex-1 lg:shrink lg:min-h-0 flex flex-col lg:overflow-y-auto p-3 sm:px-4 sm:pt-4 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:p-0 mobile-no-scrollbar custom-scrollbar">
-          {embedded && (
-            <div className="flex items-center justify-between px-1 pb-3 lg:px-8 lg:pt-6 lg:pb-2 shrink-0 gap-2">
-              <span className={`text-xs font-semibold tracking-wide ${theme.textMain} opacity-70`}>
-                转换预览{items.length > 0 ? ` (${items.length})` : ''}
-              </span>
-              <div className="flex items-center gap-1.5 shrink-0">
+        {/* RIGHT / TOP PREVIEW (Single Card + Unified Queue on Mobile, Multi-Card Grid on Desktop) */}
+        <main className="flex-1 flex flex-col order-1 lg:order-2 min-h-0 min-w-0 relative overflow-hidden rounded-none">
+          <div
+            aria-hidden="true"
+            className="absolute -top-14 inset-x-0 pointer-events-none z-0 overflow-hidden"
+            style={{
+              ...glassPreviewStyle(isDark),
+              bottom:
+                !isDesktopViewport && items.length > 0 && isMobileQueueOpen
+                  ? `${mobileQueueCutPx}px`
+                  : '0px',
+            }}
+          />
+
+          <div className="relative z-10 flex-1 min-h-0 flex flex-col lg:overflow-y-auto custom-scrollbar">
+            {embedded && (
+              <div className="flex items-center justify-between px-3 pt-[calc(0.65rem+env(safe-area-inset-top,0px))] pb-1.5 lg:px-8 lg:pt-6 lg:pb-2 shrink-0 gap-2">
+                <span className={`text-xs font-semibold tracking-wide ${theme.textMain} opacity-70`}>
+                  转换预览{items.length > 0 ? ` (${items.length})` : ''}
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={clearAll}
+                    disabled={items.length === 0}
+                    className={`h-8 px-3 rounded-[8px] font-medium text-xs inline-flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed ${theme.btnBg}`}
+                  >
+                    <Trash2 size={13} />
+                    <span>清空</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={downloadBatchZip}
+                    disabled={readyCount === 0 || isZipping}
+                    className={`h-8 px-3.5 rounded-[8px] font-medium text-xs inline-flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed ${theme.primaryBtn}`}
+                  >
+                    {isZipping ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+                    <span>{readyCount > 1 ? `打包下载 (${readyCount})` : '下载'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {noticeMsg && (
+              <div
+                className={`mx-3 mb-2 lg:mx-8 lg:mt-2 lg:mb-0 px-3.5 py-2.5 rounded-xl text-xs font-medium flex items-center justify-between gap-3 border shrink-0 ${
+                  isDark
+                    ? 'bg-red-500/15 border-red-400/30 text-red-200'
+                    : 'bg-red-500/10 border-red-500/25 text-red-700'
+                }`}
+              >
+                <span>{noticeMsg}</span>
                 <button
                   type="button"
-                  onClick={clearAll}
-                  disabled={items.length === 0}
-                  className={`h-8 px-3 rounded-[8px] font-medium text-xs inline-flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed ${theme.btnBg}`}
+                  onClick={() => setNoticeMsg(null)}
+                  className="shrink-0 opacity-70 hover:opacity-100 transition-opacity"
+                  aria-label="关闭提示"
                 >
-                  <Trash2 size={13} />
-                  <span>清空</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={downloadBatchZip}
-                  disabled={readyCount === 0 || isZipping}
-                  className={`h-8 px-3.5 rounded-[8px] font-medium text-xs inline-flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed ${theme.primaryBtn}`}
-                >
-                  {isZipping ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
-                  <span>{readyCount > 1 ? `打包下载 (${readyCount})` : '下载'}</span>
+                  <X size={14} />
                 </button>
               </div>
-            </div>
-          )}
+            )}
 
-          {noticeMsg && (
-            <div
-              className={`mx-1 mb-3 lg:mx-8 lg:mt-2 lg:mb-0 px-3.5 py-2.5 rounded-xl text-xs font-medium flex items-center justify-between gap-3 border ${
-                isDark
-                  ? 'bg-red-500/15 border-red-400/30 text-red-200'
-                  : 'bg-red-500/10 border-red-500/25 text-red-700'
-              }`}
-            >
-              <span>{noticeMsg}</span>
-              <button
-                type="button"
-                onClick={() => setNoticeMsg(null)}
-                className="shrink-0 opacity-70 hover:opacity-100 transition-opacity"
-                aria-label="关闭提示"
-              >
-                <X size={14} />
-              </button>
-            </div>
-          )}
-
-          <div className="flex-1 flex flex-col lg:px-8 lg:pt-4 lg:pb-8">
             {items.length === 0 ? (
               <div
                 onClick={() => fileInputRef.current?.click()}
-                className={`flex-1 w-full flex flex-col items-center justify-center opacity-45 hover:opacity-65 transition-opacity cursor-pointer select-none min-h-[300px] ${
+                className={`flex-1 w-full flex flex-col items-center justify-center opacity-45 hover:opacity-65 transition-opacity cursor-pointer select-none min-h-[200px] px-4 ${
                   isDark ? 'text-white' : 'text-slate-900'
                 }`}
               >
-                <Layers size={60} strokeWidth={1} className="mb-4" />
-                <p className="text-base font-light text-center">点击或拖拽图片到此区域开始转换</p>
+                <Layers size={58} strokeWidth={1} className="mb-3" />
+                <p className="text-base sm:text-lg font-light text-center">点击或拖拽图片到此区域开始转换</p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 auto-rows-max pb-20">
-                {items.map((item) => {
-                  const deltaPct =
-                    item.convertedBlob && item.file.size > 0
-                      ? Math.round(((item.convertedBlob.size - item.file.size) / item.file.size) * 100)
+              <>
+                {/* Mobile Single-Card Preview */}
+                {activeItem && (() => {
+                  const activeDeltaPct =
+                    activeItem.convertedBlob && activeItem.file.size > 0
+                      ? Math.round(((activeItem.convertedBlob.size - activeItem.file.size) / activeItem.file.size) * 100)
                       : 0;
                   return (
-                    <div
-                      key={item.id}
-                      className={`group rounded-2xl overflow-hidden border ${theme.border} ${theme.surface} flex flex-col transition-transform duration-200 hover:-translate-y-0.5`}
-                    >
+                    <div className="lg:hidden flex-1 w-full min-h-0 px-3 pb-3 pt-1 flex flex-col items-center justify-center">
                       <div
-                        className="relative aspect-[4/3] w-full flex items-center justify-center overflow-hidden p-3"
-                        style={currentMeta.supportsAlpha ? CHECKER_BG_STYLE : { backgroundColor: bgColor }}
+                        className={`relative w-full h-full max-w-md rounded-2xl overflow-hidden border ${theme.border} shadow-lg flex items-center justify-center p-3`}
+                        style={
+                          currentMeta.supportsAlpha
+                            ? CHECKER_BG_STYLE
+                            : { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(0, 0, 0, 0.045)' }
+                        }
+                        onClick={() => openPreview(activeItem)}
                       >
-                        {item.convertedUrl || item.sourceUrl ? (
-                          <img
-                            src={item.convertedUrl || item.sourceUrl}
-                            alt={item.file.name}
+                        <AnimatePresence mode="wait" initial={false}>
+                          <motion.img
+                            key={activeItem.id}
+                            initial={{ opacity: 0.4, scale: 0.98 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={{ opacity: 0.4, scale: 0.98 }}
+                            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                            src={activeItem.convertedUrl || activeItem.sourceUrl}
+                            alt={activeItem.file.name}
                             draggable={false}
-                            className="max-w-full max-h-full object-contain select-none"
+                            className={`max-w-full max-h-full object-contain select-none ${
+                              !currentMeta.supportsAlpha ? 'shadow-[0_2px_10px_rgba(0,0,0,0.14)]' : ''
+                            }`}
                           />
-                        ) : null}
+                        </AnimatePresence>
 
-                        {item.status === 'converting' && (
-                          <div className="absolute inset-0 bg-black/35 backdrop-blur-[2px] flex items-center justify-center">
+                        {activeItem.status === 'converting' && (
+                          <div className="absolute inset-0 bg-black/35 backdrop-blur-[2px] flex items-center justify-center z-10">
                             <Loader2 size={22} className="animate-spin text-white" />
                           </div>
                         )}
 
-                        <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2.5 backdrop-blur-[2px]">
-                          <button
-                            type="button"
-                            onClick={() => openPreview(item)}
-                            className="p-2.5 rounded-full bg-white/15 text-white hover:bg-white/25 transition-colors"
-                            title="放大预览"
-                          >
-                            <Eye size={16} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => downloadSingle(item)}
-                            disabled={item.status !== 'done' || !item.convertedBlob}
-                            className="p-2.5 rounded-full bg-white/15 text-white hover:bg-white/25 disabled:opacity-40 transition-colors"
-                            title="下载"
-                          >
-                            <Download size={16} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => removeItem(item.id)}
-                            className="p-2.5 rounded-full bg-red-500/25 text-red-200 hover:bg-red-500/45 transition-colors"
-                            title="移除"
-                          >
-                            <Trash2 size={16} />
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="p-3 space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className={`text-xs font-medium truncate ${theme.textHighlight}`} title={item.file.name}>
-                            {item.file.name}
+                        {/* Compact info badge */}
+                        <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2 pointer-events-none z-10">
+                          <span className="px-2 py-1 rounded-[7px] bg-black/60 text-white text-[10px] font-mono backdrop-blur-sm border border-white/10 truncate max-w-[62%]">
+                            {activeItem.sourceFormat} → {currentMeta.label}
+                            {activeItem.convertedW > 0
+                              ? targetFormat === 'ico'
+                                ? ` · ${icoSizes.length} 尺寸`
+                                : ` · ${activeItem.convertedW}×${activeItem.convertedH}`
+                              : ''}
                           </span>
-                          <span
-                            className={`text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded shrink-0 ${
-                              isDark ? 'bg-white/[0.1] text-white/85' : 'bg-black/[0.07] text-[#141416]'
-                            }`}
-                          >
-                            {item.sourceFormat} → {currentMeta.label}
-                          </span>
+                          {activeItem.status === 'error' ? (
+                            <span className="px-2 py-1 rounded-[7px] bg-red-600/80 text-white text-[10px] font-medium backdrop-blur-sm">
+                              {activeItem.error || '失败'}
+                            </span>
+                          ) : activeItem.convertedBlob ? (
+                            <span className="px-2 py-1 rounded-[7px] bg-black/60 text-white text-[10px] font-mono backdrop-blur-sm border border-white/10 shrink-0">
+                              {formatBytes(activeItem.convertedBlob.size)}{' '}
+                              <span className={activeDeltaPct <= 0 ? 'text-emerald-400' : 'text-amber-300'}>
+                                ({activeDeltaPct > 0 ? `+${activeDeltaPct}%` : `${activeDeltaPct}%`})
+                              </span>
+                            </span>
+                          ) : null}
                         </div>
 
-                        {item.status === 'error' ? (
-                          <div className="text-[11px] text-red-500 truncate">{item.error || '转换失败'}</div>
-                        ) : (
-                          <div className="flex items-center justify-between text-[11px] font-mono opacity-70">
-                            <span>
-                              {item.convertedW > 0
-                                ? targetFormat === 'ico'
-                                  ? `${icoSizes.length} 种尺寸`
-                                  : `${item.convertedW}×${item.convertedH}`
-                                : '处理中...'}
-                            </span>
-                            <span>
-                              {item.convertedBlob ? (
-                                <>
-                                  {formatBytes(item.convertedBlob.size)}{' '}
-                                  <span className={deltaPct <= 0 ? 'text-emerald-500' : 'text-amber-500'}>
-                                    {deltaPct > 0 ? `+${deltaPct}%` : `${deltaPct}%`}
-                                  </span>
-                                </>
-                              ) : (
-                                formatBytes(item.file.size)
-                              )}
-                            </span>
-                          </div>
-                        )}
+                        {/* Floating mobile action buttons */}
+                        <div className="absolute bottom-2.5 right-2.5 flex gap-2 z-20">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              downloadSingle(activeItem);
+                            }}
+                            disabled={activeItem.status !== 'done' || !activeItem.convertedBlob}
+                            className="p-2 bg-black/55 text-white rounded-full hover:bg-black/75 disabled:opacity-40 transition-colors backdrop-blur-sm shadow-lg border border-white/10"
+                            title="下载此张"
+                          >
+                            <Download size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openPreview(activeItem);
+                            }}
+                            className="p-2 bg-black/55 text-white rounded-full hover:bg-black/75 transition-colors backdrop-blur-sm shadow-lg border border-white/10"
+                            title="全屏预览"
+                          >
+                            <Maximize size={15} />
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );
-                })}
-              </div>
+                })()}
+
+                {/* Desktop Multi-Card Preview Grid */}
+                <div className="hidden lg:block flex-1 lg:px-8 lg:pt-4 lg:pb-8">
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 auto-rows-max pb-20">
+                    {items.map((item) => {
+                      const deltaPct =
+                        item.convertedBlob && item.file.size > 0
+                          ? Math.round(((item.convertedBlob.size - item.file.size) / item.file.size) * 100)
+                          : 0;
+                      return (
+                        <div
+                          key={item.id}
+                          onClick={() => setActiveId(item.id)}
+                          className={`group rounded-2xl overflow-hidden border ${theme.border} ${theme.surface} flex flex-col transition-transform duration-200 hover:-translate-y-0.5`}
+                        >
+                          <div
+                            className="relative aspect-[4/3] w-full flex items-center justify-center overflow-hidden p-3"
+                            style={
+                              currentMeta.supportsAlpha
+                                ? CHECKER_BG_STYLE
+                                : { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(0, 0, 0, 0.045)' }
+                            }
+                          >
+                            {item.convertedUrl || item.sourceUrl ? (
+                              <img
+                                src={item.convertedUrl || item.sourceUrl}
+                                alt={item.file.name}
+                                draggable={false}
+                                className={`max-w-full max-h-full object-contain select-none ${
+                                  !currentMeta.supportsAlpha ? 'shadow-[0_2px_10px_rgba(0,0,0,0.14)]' : ''
+                                }`}
+                              />
+                            ) : null}
+
+                            {item.status === 'converting' && (
+                              <div className="absolute inset-0 bg-black/35 backdrop-blur-[2px] flex items-center justify-center">
+                                <Loader2 size={22} className="animate-spin text-white" />
+                              </div>
+                            )}
+
+                            <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2.5 backdrop-blur-[2px]">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openPreview(item);
+                                }}
+                                className="p-2.5 rounded-full bg-white/15 text-white hover:bg-white/25 transition-colors"
+                                title="放大预览"
+                              >
+                                <Eye size={16} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  downloadSingle(item);
+                                }}
+                                disabled={item.status !== 'done' || !item.convertedBlob}
+                                className="p-2.5 rounded-full bg-white/15 text-white hover:bg-white/25 disabled:opacity-40 transition-colors"
+                                title="下载"
+                              >
+                                <Download size={16} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  removeItem(item.id);
+                                }}
+                                className="p-2.5 rounded-full bg-red-500/25 text-red-200 hover:bg-red-500/45 transition-colors"
+                                title="移除"
+                              >
+                                <Trash2 size={16} />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="p-3 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className={`text-xs font-medium truncate ${theme.textHighlight}`} title={item.file.name}>
+                                {item.file.name}
+                              </span>
+                              <span
+                                className={`text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded shrink-0 ${
+                                  isDark ? 'bg-white/[0.1] text-white/85' : 'bg-black/[0.07] text-[#141416]'
+                                }`}
+                              >
+                                {item.sourceFormat} → {currentMeta.label}
+                              </span>
+                            </div>
+
+                            {item.status === 'error' ? (
+                              <div className="text-[11px] text-red-500 truncate">{item.error || '转换失败'}</div>
+                            ) : (
+                              <div className="flex items-center justify-between text-[11px] font-mono opacity-70">
+                                <span>
+                                  {item.convertedW > 0
+                                    ? targetFormat === 'ico'
+                                      ? `${icoSizes.length} 种尺寸`
+                                      : `${item.convertedW}×${item.convertedH}`
+                                    : '处理中...'}
+                                </span>
+                                <span>
+                                  {item.convertedBlob ? (
+                                    <>
+                                      {formatBytes(item.convertedBlob.size)}{' '}
+                                      <span className={deltaPct <= 0 ? 'text-emerald-500' : 'text-amber-500'}>
+                                        {deltaPct > 0 ? `+${deltaPct}%` : `${deltaPct}%`}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    formatBytes(item.file.size)
+                                  )}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
             )}
           </div>
-          </div>
-        </div>
-      </main>
+
+          {/* Mobile Unified Collapsible Queue Drawer (matches Polaroid / GifStudio pages) */}
+          {items.length > 0 && (
+            <MobileDraggableQueue
+              items={items.map((item, idx) => ({
+                id: item.id,
+                thumbSrc: item.convertedUrl || item.sourceUrl,
+                name: item.file.name,
+                badgeText: String(idx + 1),
+                bottomLabel:
+                  item.status === 'done' && item.convertedBlob
+                    ? formatBytes(item.convertedBlob.size)
+                    : item.status === 'converting'
+                      ? '转换中'
+                      : undefined,
+              }))}
+              activeId={activeItem?.id || null}
+              onSelect={(id) => setActiveId(id)}
+              onReorderIds={reorderItemsByIds}
+              onUploadClick={() => fileInputRef.current?.click()}
+              onRemoveId={removeItem}
+              isOpen={isMobileQueueOpen}
+              onToggleOpen={setIsMobileQueueOpen}
+              onHeightChange={setMobileQueueCutPx}
+              isDark={isDark}
+              imageFit="contain"
+              panelStyle={glassPanelStyle(isDark)}
+            />
+          )}
+        </main>
+      </div>
     </div>
   );
 };

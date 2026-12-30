@@ -8,7 +8,7 @@ import { GlassColorPicker } from './GlassColorPicker';
 import { CollapsibleSection } from './CollapsibleSection';
 import { MobileDraggableQueue, QUEUE_REORDER_SPRING } from './MobileDraggableQueue';
 import { useCachedState } from '../utils/toolCache';
-import { renderBlurredCoverBuffer } from '../utils/blurCanvas';
+import { renderBlurredCoverBuffer, applyFastCanvasBlur } from '../utils/blurCanvas';
 
 const MotionReorderGroup = Reorder.Group as unknown as React.ComponentType<any>;
 const MotionReorderItem = Reorder.Item as unknown as React.ComponentType<any>;
@@ -1620,6 +1620,30 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
       tileCanvas.height = offH;
       const tCtx = tileCanvas.getContext('2d');
 
+      // Render tile shadows using a normalized offscreen alpha buffer + pure-JS StackBlur.
+      // iOS Safari / Mobile WebKit PWA silently drops native ctx.shadowBlur on high-res canvases
+      // or when drawing offscreen canvas buffers; this produces identical shadows across all devices.
+      const hasShadow = gridShadow > 0;
+      const shadowNormScale = hasShadow ? Math.min(1, 280 / Math.max(tileW, tileH)) : 1;
+      const smallTileW = Math.max(1, Math.round(tileW * shadowNormScale));
+      const smallTileH = Math.max(1, Math.round(tileH * shadowNormScale));
+      const blurRadiusSmall = hasShadow && gridShadowBlur > 0
+          ? Math.max(1, Math.round(gridShadowBlur * scaleUnit * shadowNormScale * 0.48))
+          : 0;
+      const padSmall = blurRadiusSmall > 0 ? Math.ceil(Math.max(4, blurRadiusSmall * 2.2)) : 0;
+      const shadowW = smallTileW + padSmall * 2;
+      const shadowH = smallTileH + padSmall * 2;
+      const shadowCanvas = hasShadow ? document.createElement('canvas') : null;
+      if (shadowCanvas) {
+          shadowCanvas.width = shadowW;
+          shadowCanvas.height = shadowH;
+      }
+      const sCtx = shadowCanvas ? shadowCanvas.getContext('2d') : null;
+      const padTargetX = padSmall * (tileW / smallTileW);
+      const padTargetY = padSmall * (tileH / smallTileH);
+      const shadowOffsetX = gridShadowX * scaleUnit;
+      const shadowOffsetY = gridShadowY * scaleUnit;
+
       gridImages.slice(0, 9).forEach((item, index) => {
           const col = index % 3;
           const row = Math.floor(index / 3);
@@ -1663,23 +1687,42 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
               tCtx.drawImage(sourceEl, sx, sy, sw, sh, 0, 0, tileW, tileH);
               tCtx.restore();
 
-              ctx.save();
-              if (gridShadow > 0) {
-                  ctx.shadowColor = `rgba(0,0,0,${gridShadow})`;
-                  ctx.shadowBlur = gridShadowBlur * scaleUnit;
-                  ctx.shadowOffsetX = gridShadowX * scaleUnit;
-                  ctx.shadowOffsetY = gridShadowY * scaleUnit;
+              if (hasShadow && shadowCanvas && sCtx) {
+                  sCtx.clearRect(0, 0, shadowW, shadowH);
+                  sCtx.globalCompositeOperation = 'source-over';
+                  sCtx.imageSmoothingEnabled = true;
+                  sCtx.imageSmoothingQuality = 'medium';
+                  sCtx.drawImage(tileCanvas, 0, 0, tileW, tileH, padSmall, padSmall, smallTileW, smallTileH);
+                  sCtx.globalCompositeOperation = 'source-in';
+                  sCtx.fillStyle = '#000000';
+                  sCtx.fillRect(0, 0, shadowW, shadowH);
+                  sCtx.globalCompositeOperation = 'source-over';
+                  if (blurRadiusSmall > 0) {
+                      applyFastCanvasBlur(shadowCanvas, blurRadiusSmall);
+                  }
+
+                  ctx.save();
+                  ctx.globalAlpha = Math.max(0, Math.min(1, gridShadow));
+                  ctx.imageSmoothingEnabled = true;
+                  ctx.imageSmoothingQuality = 'high';
+                  ctx.drawImage(
+                      shadowCanvas,
+                      0, 0, shadowW, shadowH,
+                      tx + shadowOffsetX - padTargetX,
+                      ty + shadowOffsetY - padTargetY,
+                      tileW + padTargetX * 2,
+                      tileH + padTargetY * 2
+                  );
+                  ctx.restore();
               }
+
+              ctx.save();
+              ctx.imageSmoothingEnabled = true;
+              ctx.imageSmoothingQuality = highQuality ? 'high' : 'medium';
               ctx.drawImage(tileCanvas, 0, 0, tileW, tileH, tx, ty, tileW, tileH);
               ctx.restore();
           } else {
               ctx.save();
-              if (gridShadow > 0) {
-                  ctx.shadowColor = `rgba(0,0,0,${gridShadow})`;
-                  ctx.shadowBlur = gridShadowBlur * scaleUnit;
-                  ctx.shadowOffsetX = gridShadowX * scaleUnit;
-                  ctx.shadowOffsetY = gridShadowY * scaleUnit;
-              }
               ctx.drawImage(sourceEl, sx, sy, sw, sh, tx, ty, tileW, tileH);
               ctx.restore();
           }
@@ -1828,16 +1871,25 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
       }
   };
 
-  const generateGridBlob = async (): Promise<Blob | null> => {
-      const outW = wpSize.w * 2;
-      const outH = wpSize.h * 2;
-      const canvas = document.createElement('canvas');
-      canvas.width = outW;
-      canvas.height = outH;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return null;
-      drawGrid(ctx, outW, outH, true);
-      return new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.98));
+  const generateGridBlob = async (preferredScale = 2): Promise<Blob | null> => {
+      const scales = Array.from(new Set([preferredScale, 1.5, 1])).filter(s => s <= preferredScale);
+      for (const scale of scales) {
+          const outW = Math.round(wpSize.w * scale);
+          const outH = Math.round(wpSize.h * scale);
+          const canvas = document.createElement('canvas');
+          canvas.width = outW;
+          canvas.height = outH;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) continue;
+          try {
+              drawGrid(ctx, outW, outH, true);
+              const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.98));
+              if (blob && blob.size > 0) return blob;
+          } catch {
+              // Retry at lower scale if device canvas memory ceiling is exceeded
+          }
+      }
+      return null;
   };
 
   const handleBatchDownload = async () => {
@@ -1925,7 +1977,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
 
   const handleGridPreview = async (e: React.MouseEvent) => {
       e.stopPropagation();
-      const blob = await generateGridBlob();
+      const blob = await generateGridBlob(1);
       if (blob) {
           const url = URL.createObjectURL(blob);
           setPreviewSrc(url);
