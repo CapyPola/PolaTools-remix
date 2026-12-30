@@ -219,21 +219,21 @@ const GridPreviewTile = React.memo<GridPreviewTileProps>(({
     const isDraggingLocalRef = useRef(false);
     const latestSlotRef = useRef({ x: slotX, y: slotY });
     latestSlotRef.current = { x: slotX, y: slotY };
-
-    const dragInfoRef = useRef<{
-        pointerId: number;
-        startClientX: number;
-        startClientY: number;
-        slotStartX: number;
-        slotStartY: number;
-        hasMoved: boolean;
-    } | null>(null);
+    const animXRef = useRef<{ stop: () => void } | null>(null);
+    const animYRef = useRef<{ stop: () => void } | null>(null);
+    const cleanupListenersRef = useRef<(() => void) | null>(null);
+    const callbacksRef = useRef({ id, tileW, tileH, onDragMoveTile, onDragEndTile });
+    callbacksRef.current = { id, tileW, tileH, onDragMoveTile, onDragEndTile };
 
     // Smoothly animate to slot position whenever order/layout changes (unless currently dragging this tile)
     useLayoutEffect(() => {
         if (isDraggingLocalRef.current) return;
+        animXRef.current?.stop();
+        animYRef.current?.stop();
         const animX = animateMotionValue(mvX, slotX, GRID_TILE_SPRING);
         const animY = animateMotionValue(mvY, slotY, GRID_TILE_SPRING);
+        animXRef.current = animX;
+        animYRef.current = animY;
         return () => {
             animX.stop();
             animY.stop();
@@ -241,55 +241,103 @@ const GridPreviewTile = React.memo<GridPreviewTileProps>(({
     }, [slotX, slotY, mvX, mvY]);
 
     useEffect(() => {
-        const animScale = animateMotionValue(mvScale, isDragged ? 1.07 : 1, GRID_TILE_SPRING);
+        const animScale = animateMotionValue(mvScale, isDragged ? 1.04 : 1, GRID_TILE_SPRING);
         return () => animScale.stop();
     }, [isDragged, mvScale]);
 
+    useEffect(() => {
+        return () => {
+            cleanupListenersRef.current?.();
+            cleanupListenersRef.current = null;
+        };
+    }, []);
+
     const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
         e.stopPropagation();
+        e.preventDefault();
+
+        // Clean up any stale drag session first (e.g. rapid multi-touch)
+        cleanupListenersRef.current?.();
+        cleanupListenersRef.current = null;
+
+        animXRef.current?.stop();
+        animYRef.current?.stop();
+        animXRef.current = null;
+        animYRef.current = null;
+
         isDraggingLocalRef.current = true;
         onDragStartTile(id);
-        dragInfoRef.current = {
-            pointerId: e.pointerId,
-            startClientX: e.clientX,
-            startClientY: e.clientY,
-            slotStartX: mvX.get(),
-            slotStartY: mvY.get(),
-            hasMoved: false,
+
+        const pointerId = e.pointerId;
+        const startClientX = e.clientX;
+        const startClientY = e.clientY;
+        const slotStartX = mvX.get();
+        const slotStartY = mvY.get();
+        let hasMoved = false;
+        let finished = false;
+        const captureEl = e.currentTarget;
+
+        try {
+            captureEl.setPointerCapture(pointerId);
+        } catch {}
+
+        const finish = () => {
+            if (finished) return;
+            finished = true;
+            cleanupListenersRef.current?.();
+            cleanupListenersRef.current = null;
+            try {
+                if (captureEl.hasPointerCapture?.(pointerId)) {
+                    captureEl.releasePointerCapture(pointerId);
+                }
+            } catch {}
+            isDraggingLocalRef.current = false;
+            callbacksRef.current.onDragEndTile(callbacksRef.current.id);
+            animXRef.current?.stop();
+            animYRef.current?.stop();
+            animXRef.current = animateMotionValue(mvX, latestSlotRef.current.x, GRID_TILE_SPRING);
+            animYRef.current = animateMotionValue(mvY, latestSlotRef.current.y, GRID_TILE_SPRING);
         };
-        try {
-            e.currentTarget.setPointerCapture(e.pointerId);
-        } catch {}
-    };
 
-    const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-        const info = dragInfoRef.current;
-        if (!info || info.pointerId !== e.pointerId) return;
-        e.stopPropagation();
-        const dx = e.clientX - info.startClientX;
-        const dy = e.clientY - info.startClientY;
-        if (!info.hasMoved && Math.hypot(dx, dy) < 4) return;
-        info.hasMoved = true;
+        const onWindowPointerMove = (ev: PointerEvent) => {
+            if (ev.pointerId !== pointerId || finished) return;
+            const dx = ev.clientX - startClientX;
+            const dy = ev.clientY - startClientY;
+            if (!hasMoved && Math.hypot(dx, dy) < 4) return;
+            hasMoved = true;
 
-        const nextX = info.slotStartX + dx;
-        const nextY = info.slotStartY + dy;
-        mvX.set(nextX);
-        mvY.set(nextY);
-        onDragMoveTile(id, nextX + tileW / 2, nextY + tileH / 2);
-    };
+            const nextX = slotStartX + dx;
+            const nextY = slotStartY + dy;
+            mvX.set(nextX);
+            mvY.set(nextY);
+            callbacksRef.current.onDragMoveTile(
+                callbacksRef.current.id,
+                nextX + callbacksRef.current.tileW / 2,
+                nextY + callbacksRef.current.tileH / 2
+            );
+        };
 
-    const finishDrag = (e: React.PointerEvent<HTMLDivElement>) => {
-        const info = dragInfoRef.current;
-        if (!info || info.pointerId !== e.pointerId) return;
-        e.stopPropagation();
-        try {
-            e.currentTarget.releasePointerCapture(e.pointerId);
-        } catch {}
-        dragInfoRef.current = null;
-        isDraggingLocalRef.current = false;
-        onDragEndTile(id);
-        animateMotionValue(mvX, latestSlotRef.current.x, GRID_TILE_SPRING);
-        animateMotionValue(mvY, latestSlotRef.current.y, GRID_TILE_SPRING);
+        const onWindowPointerUp = (ev: PointerEvent) => {
+            if (ev.pointerId !== pointerId) return;
+            finish();
+        };
+
+        const onWindowBlur = () => {
+            finish();
+        };
+
+        window.addEventListener('pointermove', onWindowPointerMove, { passive: true });
+        window.addEventListener('pointerup', onWindowPointerUp);
+        window.addEventListener('pointercancel', onWindowPointerUp);
+        window.addEventListener('blur', onWindowBlur);
+
+        cleanupListenersRef.current = () => {
+            window.removeEventListener('pointermove', onWindowPointerMove);
+            window.removeEventListener('pointerup', onWindowPointerUp);
+            window.removeEventListener('pointercancel', onWindowPointerUp);
+            window.removeEventListener('blur', onWindowBlur);
+        };
     };
 
     return (
@@ -307,13 +355,15 @@ const GridPreviewTile = React.memo<GridPreviewTileProps>(({
                 borderRadius: radiusPx,
                 zIndex: isDragged ? 30 : isSelected ? 15 : 5,
                 touchAction: 'none',
+                WebkitTouchCallout: 'none',
+                WebkitUserSelect: 'none',
                 cursor: isDragged ? 'grabbing' : 'grab',
-                willChange: isDragged ? 'transform' : 'auto',
+                willChange: 'transform',
+                backfaceVisibility: 'hidden',
+                WebkitBackfaceVisibility: 'hidden',
             }}
             onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={finishDrag}
-            onPointerCancel={finishDrag}
+            onContextMenu={(e: React.MouseEvent) => e.preventDefault()}
         >
             <img
                 src={tileSrc}
@@ -323,24 +373,25 @@ const GridPreviewTile = React.memo<GridPreviewTileProps>(({
                 className="w-full h-full object-cover block pointer-events-none select-none [-webkit-user-drag:none]"
                 style={{
                     borderRadius: radiusPx,
-                    filter: isDragged
-                        ? 'drop-shadow(0 16px 24px rgba(0, 0, 0, 0.48))'
-                        : dropShadowCss,
+                    filter: dropShadowCss === 'none' ? undefined : dropShadowCss,
+                    transform: 'translateZ(0)',
+                    backfaceVisibility: 'hidden',
+                    WebkitBackfaceVisibility: 'hidden',
                 }}
             />
 
             {/* Animated selection ring & slot badge */}
             <div
-                className={`absolute inset-0 pointer-events-none transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                className={`absolute inset-0 pointer-events-none transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                     isSelected ? 'opacity-100 scale-100' : 'opacity-0 scale-[0.94]'
                 }`}
                 style={{
                     borderRadius: radiusPx,
                     boxShadow:
-                        'inset 0 0 0 3px #ffffff, 0 0 0 2px rgba(0, 0, 0, 0.72), 0 0 18px rgba(255, 255, 255, 0.38)',
+                        'inset 0 0 0 2.5px #ffffff, 0 0 0 1.5px rgba(0, 0, 0, 0.72)',
                 }}
             >
-                <span className="absolute top-1.5 left-1.5 min-w-[20px] h-5 px-1.5 rounded-full bg-white text-[#141416] text-[10px] font-bold font-mono flex items-center justify-center shadow-[0_2px_8px_rgba(0,0,0,0.45)]">
+                <span className="absolute top-1.5 left-1.5 min-w-[20px] h-5 px-1.5 rounded-full bg-white text-[#141416] text-[10px] font-bold font-mono flex items-center justify-center shadow-[0_1px_4px_rgba(0,0,0,0.45)]">
                     {index + 1}
                 </span>
             </div>
@@ -3223,7 +3274,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                            <div className="flex items-center justify-center h-full w-full">
                                <div
                                   ref={gridPreviewBoxRef}
-                                  className="relative transition-[aspect-ratio] duration-300 group/canvas overflow-hidden rounded-xl select-none"
+                                  className="relative transition-[aspect-ratio] duration-300 group/canvas overflow-hidden rounded-xl select-none touch-none"
                                   style={{
                                       maxHeight: '100%',
                                       maxWidth: '100%',
@@ -3284,11 +3335,15 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                                         ? `drop-shadow(${gridShadowX * scaleUnit}px ${gridShadowY * scaleUnit}px ${Math.max(0, gridShadowBlur * scaleUnit * 0.55)}px rgba(0,0,0,${gridShadow}))`
                                         : 'none';
 
+                                    const stableRenderItems = visibleItems
+                                      .map((item, slotIndex) => ({ item, slotIndex }))
+                                      .sort((a, b) => a.item.id.localeCompare(b.item.id));
+
                                     return (
-                                      <div className="absolute inset-0 z-10 overflow-hidden">
-                                        {visibleItems.map((item, index) => {
-                                          const col = index % 3;
-                                          const row = Math.floor(index / 3);
+                                      <div className="absolute inset-0 z-10 overflow-hidden touch-none">
+                                        {stableRenderItems.map(({ item, slotIndex }) => {
+                                          const col = slotIndex % 3;
+                                          const row = Math.floor(slotIndex / 3);
                                           const slotX = startX + col * (tileW + gap);
                                           const slotY = startY + row * (tileH + gap);
                                           const hasMatchingCrop = Boolean(
@@ -3305,7 +3360,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                                               key={item.id}
                                               id={item.id}
                                               name={item.name}
-                                              index={index}
+                                              index={slotIndex}
                                               tileSrc={tileSrc}
                                               slotX={slotX}
                                               slotY={slotY}
