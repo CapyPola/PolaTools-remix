@@ -153,6 +153,7 @@ export function renderBlurredCoverBuffer(
     coverScale?: number;
     filterStr?: string;
     darkenAlpha?: number;
+    postDraw?: (canvas: HTMLCanvasElement) => void;
   }
 ): HTMLCanvasElement | null {
   const srcW = img.naturalWidth || img.width;
@@ -190,6 +191,10 @@ export function renderBlurredCoverBuffer(
   }
   ctx.drawImage(img, drawX, drawY, drawW, drawH);
   ctx.restore();
+
+  if (options?.postDraw) {
+    options.postDraw(buf);
+  }
 
   if (options?.darkenAlpha && options.darkenAlpha > 0) {
     ctx.save();

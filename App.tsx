@@ -53,6 +53,7 @@ const toolLoaders: Record<string, ToolLoader> = {
   '14': () => import('./components/HalftonePrinter'),
   '15': () => import('./components/ImageConverter'),
   '16': () => import('./components/GifStudio'),
+  '17': () => import('./components/CyanotypeStudio'),
 };
 
 const prefetchedToolIds = new Set<string>();

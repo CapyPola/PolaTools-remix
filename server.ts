@@ -394,10 +394,39 @@ function registerApiRoutes(app: express.Express) {
   });
 }
 
+const CYANOTYPE_TARGET_PDFS = new Set([
+  'A4-White-Field.pdf',
+  'CMYK-A5-5pct.pdf',
+  'CMYK-K-A4.pdf',
+  'K-A5-1pct.pdf',
+  'Stack-K101-A4.pdf',
+]);
+
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
   registerApiRoutes(app);
+
+  app.get('/assets/cyanotype-targets/:file', (req, res, next) => {
+    const file = req.params.file;
+    if (!CYANOTYPE_TARGET_PDFS.has(file)) {
+      next();
+      return;
+    }
+    const baseDir =
+      process.env.NODE_ENV !== 'production'
+        ? path.resolve(__dirname, 'public', 'assets', 'cyanotype-targets')
+        : path.resolve(__dirname, 'dist', 'assets', 'cyanotype-targets');
+    const filePath = path.join(baseDir, file);
+    if (!fs.existsSync(filePath)) {
+      next();
+      return;
+    }
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${file}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(filePath);
+  });
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

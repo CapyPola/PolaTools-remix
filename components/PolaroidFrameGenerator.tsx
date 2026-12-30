@@ -19,6 +19,13 @@ import {
   loadImageForCanvas,
   renderBlurredCoverBuffer,
 } from '../utils/blurCanvas';
+import {
+  DUOCHROME_PRESETS,
+  DuochromePreset,
+  applyDuochromeToBuffer,
+  applyDuochromeToCanvas,
+  buildPolaroidSoftCanvas,
+} from '../utils/duochromeFilter';
 
 // Shared normalized blur factor so card preview, fullscreen preview, and export match 1:1
 const POLAROID_BLUR_RATIO_PER_UNIT = 7 / 4096;
@@ -136,6 +143,7 @@ interface FilterDef {
   id: string;
   name: string;
   getFilter: (intensity: number) => string;
+  duochrome?: DuochromePreset;
   overlayType?: 'noise';
 }
 
@@ -152,16 +160,16 @@ const FRAMES = [
 const FILTERS: FilterDef[] = [
   { id: 'none', name: '原图', getFilter: () => 'none' },
   { id: 'sepia', name: '复古', getFilter: (i) => `sepia(${0.4 * i}) contrast(${1 + 0.1 * i}) brightness(${1 - 0.1 * i})` },
-  { id: 'bw', name: '黑白', getFilter: (i) => `grayscale(${1 * i}) contrast(${1 + 0.2 * i})` },
+  { id: 'bw', name: '黑白', getFilter: (i) => `grayscale(1) contrast(${0.75 + 0.55 * i})` },
   { id: 'mottled', name: '斑驳', getFilter: (i) => `sepia(${0.5 * i}) contrast(${1 + 0.3 * i}) brightness(${1 - 0.1 * i}) saturate(${1 - 0.4 * i})`, overlayType: 'noise' },
   { id: 'warm', name: '暖色', getFilter: (i) => `sepia(${0.3 * i}) saturate(${1 + 0.3 * i}) hue-rotate(${-10 * i}deg)` },
   { id: 'cool', name: '冷色', getFilter: (i) => `brightness(${1 + 0.05 * i}) contrast(${1 - 0.05 * i}) saturate(${1 - 0.2 * i}) hue-rotate(-${20 * i}deg)` },
   { id: 'fade', name: '褪色', getFilter: (i) => `brightness(${1 + 0.1 * i}) contrast(${1 - 0.15 * i}) saturate(${1 - 0.15 * i})` },
   { id: 'film', name: '胶片', getFilter: (i) => `contrast(${1 + 0.3 * i}) saturate(${1 + 0.1 * i}) brightness(${1 - 0.1 * i})` },
-  { id: 'born_blue', name: '重生蓝', getFilter: (i) => `grayscale(1) sepia(1) hue-rotate(180deg) saturate(${3.2 * i}) brightness(${1.05 + 0.1 * i}) contrast(${1.05 + 0.1 * i})` },
-  { id: 'born_yellow', name: '重生黄', getFilter: (i) => `grayscale(1) sepia(1) hue-rotate(5deg) saturate(${7 * i}) contrast(${1.3 + 0.2 * i}) brightness(${1.1 - 0.05 * i})` },
-  { id: 'born_green', name: '重生绿', getFilter: (i) => `grayscale(1) sepia(1) hue-rotate(85deg) saturate(${6 * i}) contrast(${1.2 + 0.1 * i})` },
-  { id: 'born_purple', name: '重生紫', getFilter: (i) => `grayscale(1) sepia(1) hue-rotate(265deg) saturate(${5 * i}) contrast(${1.3 + 0.1 * i})` },
+  { id: 'born_blue', name: '重生蓝', getFilter: () => 'none', duochrome: DUOCHROME_PRESETS.born_blue },
+  { id: 'born_yellow', name: '重生黄', getFilter: () => 'none', duochrome: DUOCHROME_PRESETS.born_yellow },
+  { id: 'born_green', name: '重生绿', getFilter: () => 'none', duochrome: DUOCHROME_PRESETS.born_green },
+  { id: 'born_purple', name: '重生紫', getFilter: () => 'none', duochrome: DUOCHROME_PRESETS.born_purple },
 ];
 
 const FONTS = [
@@ -229,7 +237,7 @@ const resetCanvas = (c: HTMLCanvasElement, w: number, h: number) => {
 };
 
 // --- Live Blur Background Component (uses exact same normalized buffer as export, lazy & low-res for smooth batch grids) ---
-const LiveBlurBackground = React.memo(({ src, blurAmount, filter }: { src: string, blurAmount: number, filter: string }) => {
+const LiveBlurBackground = React.memo(({ src, blurAmount, filter, duochrome, filterIntensity = 1 }: { src: string, blurAmount: number, filter: string, duochrome?: DuochromePreset, filterIntensity?: number }) => {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const imgRef = useRef<HTMLImageElement | null>(null);
     const cleanupRef = useRef<(() => void) | undefined>(undefined);
@@ -271,12 +279,13 @@ const LiveBlurBackground = React.memo(({ src, blurAmount, filter }: { src: strin
                 coverScale: 1.25,
                 filterStr: filter,
                 darkenAlpha: 0.1,
+                postDraw: duochrome ? (c) => applyDuochromeToCanvas(c, duochrome, filterIntensity) : undefined,
             }
         );
         if (blurred) {
             ctx.drawImage(blurred, 0, 0, SIZE, SIZE);
         }
-    }, [blurAmount, filter]);
+    }, [blurAmount, filter, duochrome, filterIntensity]);
 
     useEffect(() => {
         if (!inView) return;
@@ -331,6 +340,165 @@ const LiveBlurBackground = React.memo(({ src, blurAmount, filter }: { src: strin
 
     return <canvas ref={canvasRef} className="w-full h-full object-cover block" />;
 });
+
+// High-FPS Duochrome film LUT preview canvas (identical output across iOS Safari, PWA, and Desktop)
+const DuochromePhotoCanvas = React.memo(
+  ({
+    src,
+    preset,
+    intensity,
+    maxDim = 560,
+  }: {
+    src: string;
+    preset: DuochromePreset;
+    intensity: number;
+    maxDim?: number;
+  }) => {
+    const canvasRef = useRef<HTMLCanvasElement>(null);
+    const srcBufRef = useRef<{
+      w: number;
+      h: number;
+      pixels: Uint8ClampedArray;
+    } | null>(null);
+    const outImgDataRef = useRef<ImageData | null>(null);
+    const rafRef = useRef<number | null>(null);
+    const [inView, setInView] = useState(typeof IntersectionObserver === 'undefined');
+    const [ready, setReady] = useState(false);
+
+    useEffect(() => {
+      if (inView || !canvasRef.current || typeof IntersectionObserver === 'undefined') return;
+      const el = canvasRef.current;
+      const io = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            setInView(true);
+            io.disconnect();
+          }
+        },
+        { rootMargin: '260px' }
+      );
+      io.observe(el);
+      return () => io.disconnect();
+    }, [inView]);
+
+    const paint = React.useCallback(() => {
+      const canvas = canvasRef.current;
+      const srcBuf = srcBufRef.current;
+      if (!canvas || !srcBuf) return;
+
+      if (canvas.width !== srcBuf.w || canvas.height !== srcBuf.h) {
+        canvas.width = srcBuf.w;
+        canvas.height = srcBuf.h;
+      }
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      if (
+        !outImgDataRef.current ||
+        outImgDataRef.current.width !== srcBuf.w ||
+        outImgDataRef.current.height !== srcBuf.h
+      ) {
+        outImgDataRef.current = ctx.createImageData(srcBuf.w, srcBuf.h);
+      }
+
+      applyDuochromeToBuffer(srcBuf.pixels, outImgDataRef.current.data, preset, intensity);
+      ctx.putImageData(outImgDataRef.current, 0, 0);
+      setReady(true);
+    }, [preset, intensity]);
+
+    useEffect(() => {
+      if (!inView) return;
+      let cancelled = false;
+      let cleanupFn: (() => void) | undefined;
+      srcBufRef.current = null;
+      outImgDataRef.current = null;
+      setReady(false);
+
+      void loadImageForCanvas(src).then((loaded) => {
+        if (cancelled) {
+          loaded?.cleanup?.();
+          return;
+        }
+        if (!loaded) return;
+        cleanupFn = loaded.cleanup;
+        const img = loaded.img;
+        const natW = img.naturalWidth || img.width;
+        const natH = img.naturalHeight || img.height;
+        if (!natW || !natH) return;
+
+        const scale = Math.min(1, maxDim / Math.max(natW, natH));
+        const w = Math.max(1, Math.round(natW * scale));
+        const h = Math.max(1, Math.round(natH * scale));
+        const off = document.createElement('canvas');
+        off.width = w;
+        off.height = h;
+        const offCtx = off.getContext('2d');
+        if (!offCtx) return;
+
+        offCtx.imageSmoothingEnabled = true;
+        offCtx.imageSmoothingQuality = 'high';
+        offCtx.drawImage(img, 0, 0, w, h);
+        const softCanvas = buildPolaroidSoftCanvas(off);
+        const softCtx = softCanvas.getContext('2d', { willReadFrequently: true });
+        if (!softCtx) return;
+        const imgData = softCtx.getImageData(0, 0, w, h);
+        srcBufRef.current = { w, h, pixels: imgData.data };
+        cleanupFn?.();
+        cleanupFn = undefined;
+
+        if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+        rafRef.current = requestAnimationFrame(() => {
+          rafRef.current = null;
+          paint();
+        });
+      });
+
+      return () => {
+        cancelled = true;
+        cleanupFn?.();
+        if (rafRef.current !== null) {
+          cancelAnimationFrame(rafRef.current);
+          rafRef.current = null;
+        }
+      };
+    }, [src, inView, maxDim]);
+
+    useEffect(() => {
+      if (!inView || !srcBufRef.current) return;
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = null;
+        paint();
+      });
+      return () => {
+        if (rafRef.current !== null) {
+          cancelAnimationFrame(rafRef.current);
+          rafRef.current = null;
+        }
+      };
+    }, [paint, inView]);
+
+    return (
+      <>
+        {!ready && (
+          <img
+            src={src}
+            alt="User Content"
+            loading="lazy"
+            decoding="async"
+            className="w-full h-full object-cover"
+          />
+        )}
+        <canvas
+          ref={canvasRef}
+          className={`w-full h-full object-cover block transition-opacity duration-150 ${
+            ready ? 'opacity-100' : 'opacity-0 pointer-events-none absolute inset-0'
+          }`}
+        />
+      </>
+    );
+  }
+);
 
 // Shared helper to render the signature layer onto an isolated canvas so card
 // preview, fullscreen preview, and 4096px export match 1:1 (including exact
@@ -517,6 +685,8 @@ const SyncedSignatureOverlay = React.memo(
     src: string;
     blurAmount: number;
     filter: string;
+    duochrome?: DuochromePreset;
+    filterIntensity?: number;
     text: string;
     size: number;
     font: string;
@@ -576,10 +746,13 @@ const SyncedSignatureOverlay = React.memo(
           coverScale: 1.25,
           filterStr: props.filter,
           darkenAlpha: 0.1,
+          postDraw: props.duochrome
+            ? (c) => applyDuochromeToCanvas(c, props.duochrome!, props.filterIntensity ?? 1)
+            : undefined,
         }
       );
       drawOverlay();
-    }, [props.blurAmount, props.filter, drawOverlay]);
+    }, [props.blurAmount, props.filter, props.duochrome, props.filterIntensity, drawOverlay]);
 
     useEffect(() => {
       let cancelled = false;
@@ -1028,12 +1201,31 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
       }
 
       // Draw Photo
-      ctx.save();
-      if (filterStr !== 'none' && typeof (ctx as CanvasRenderingContext2D & { filter?: string }).filter === 'string') {
-        ctx.filter = filterStr;
+      if (currentFilter.duochrome) {
+        const baseW = Math.min(rawPhotoW, Math.round(w));
+        const baseH = Math.min(rawPhotoH, Math.round(h));
+        const capScale = Math.min(1, 2200 / Math.max(1, baseW, baseH));
+        const lutW = Math.max(1, Math.round(baseW * capScale));
+        const lutH = Math.max(1, Math.round(baseH * capScale));
+        const photoBuf = document.createElement('canvas');
+        const pCtx = resetCanvas(photoBuf, lutW, lutH);
+        if (pCtx) {
+          pCtx.drawImage(photoImg, 0, 0, lutW, lutH);
+          applyDuochromeToCanvas(photoBuf, currentFilter.duochrome, filterIntensity, {
+            withOpticalSoftness: true,
+          });
+          ctx.drawImage(photoBuf, x, y, w, h);
+        } else {
+          ctx.drawImage(photoImg, x, y, w, h);
+        }
+      } else {
+        ctx.save();
+        if (filterStr !== 'none' && typeof (ctx as CanvasRenderingContext2D & { filter?: string }).filter === 'string') {
+          ctx.filter = filterStr;
+        }
+        ctx.drawImage(photoImg, x, y, w, h);
+        ctx.restore();
       }
-      ctx.drawImage(photoImg, x, y, w, h);
-      ctx.restore();
 
       // Draw Noise
       if (currentFilter.overlayType === 'noise') {
@@ -1090,6 +1282,9 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
           coverScale: 1.25,
           filterStr,
           darkenAlpha: 0.1,
+          postDraw: currentFilter.duochrome
+            ? (c) => applyDuochromeToCanvas(c, currentFilter.duochrome!, filterIntensity)
+            : undefined,
         }
       );
       if (blurBuf) {
@@ -1320,6 +1515,8 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
               src={img.thumbUrl || img.displayUrl || img.previewUrl}
               blurAmount={blurAmount}
               filter={activeFilter.getFilter(filterIntensity)}
+              duochrome={activeFilter.duochrome}
+              filterIntensity={filterIntensity}
             />
           </div>
         )}
@@ -1340,6 +1537,8 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
                   src={img.thumbUrl || img.displayUrl || img.previewUrl}
                   blurAmount={blurAmount}
                   filter={activeFilter.getFilter(filterIntensity)}
+                  duochrome={activeFilter.duochrome}
+                  filterIntensity={filterIntensity}
                   text={signatureText}
                   size={signatureSize}
                   font={signatureFont}
@@ -1420,14 +1619,23 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
                   }
             }
           >
-            <img
-              src={img.displayUrl || img.previewUrl}
-              alt="User Content"
-              loading="lazy"
-              decoding="async"
-              className="w-full h-full object-cover transition-[filter] duration-200"
-              style={{ filter: activeFilter.getFilter(filterIntensity) }}
-            />
+            {activeFilter.duochrome ? (
+              <DuochromePhotoCanvas
+                src={img.displayUrl || img.previewUrl}
+                preset={activeFilter.duochrome}
+                intensity={filterIntensity}
+                maxDim={isMobileSingle ? 720 : 480}
+              />
+            ) : (
+              <img
+                src={img.displayUrl || img.previewUrl}
+                alt="User Content"
+                loading="lazy"
+                decoding="async"
+                className="w-full h-full object-cover transition-[filter] duration-200"
+                style={{ filter: activeFilter.getFilter(filterIntensity) }}
+              />
+            )}
             {activeFilter.overlayType === 'noise' && (
               <div
                 className="absolute inset-0 pointer-events-none z-10 opacity-20 mix-blend-overlay"
@@ -1656,7 +1864,25 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
              className={`w-full ${UNIFIED_SETTINGS_WIDTH} box-border flex flex-col order-2 lg:order-1 h-[48%] lg:h-full relative overflow-hidden rounded-none border-t lg:border-t-0 lg:border-r ${flatDividerClass(isDark)} z-10`}
              style={glassPanelStyle(isDark)}
            >
-              <div className="flex-1 overflow-y-auto no-scrollbar p-4 md:px-6 md:pt-6 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:pb-6 space-y-5">
+              {/* 背景模式切换固定在设置区顶部（移动端与桌面端一致） */}
+              <div className={`p-2.5 sm:p-3 lg:px-6 lg:py-4 border-b ${theme.border} shrink-0`}>
+                <LiquidSegmented
+                  isDark={isDark}
+                  fullWidth={true}
+                  size="sm"
+                  value={bgStyle}
+                  onChange={(val) => {
+                    setBgStyle(val);
+                    setSignatureColor(val === 'transparent' ? '#222222' : '#ffffff');
+                  }}
+                  options={[
+                    { value: 'transparent', label: '透明原图', icon: <Scan size={13} strokeWidth={1.75} /> },
+                    { value: 'blur', label: '模糊背景', icon: <Maximize size={13} strokeWidth={1.75} /> },
+                  ]}
+                />
+              </div>
+
+              <div className="flex-1 overflow-y-auto no-scrollbar p-4 md:px-6 md:pt-5 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:pb-6 space-y-5">
                   {/* 上传图片（仅桌面端设置区显示；移动端直接点击预览区或列表上传） */}
                   <div className="hidden lg:block">
                     <CollapsibleSection title="上传图片" isDark={isDark} noDivider>
@@ -1852,7 +2078,7 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
                         aria-disabled={activeFilterId === 'none'}
                      >
                         <div className={`flex justify-between text-xs opacity-70 ${theme.textMain}`}>
-                           <span>滤镜强度</span>
+                           <span>{activeFilter.duochrome || activeFilter.id === 'bw' ? '单色对比度' : '滤镜强度'}</span>
                            <span className="font-mono">{activeFilterId === 'none' ? '0%' : `${Math.round(filterIntensity * 100)}%`}</span>
                         </div>
                         <input
@@ -1865,32 +2091,19 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
                      </div>
                   </CollapsibleSection>
 
-                  {/* 背景与布局 */}
-                  <CollapsibleSection title="背景与布局" isDark={isDark} contentClassName="pt-3 space-y-4">
-                     <LiquidSegmented
-                        isDark={isDark}
-                        value={bgStyle}
-                        onChange={(val) => {
-                          setBgStyle(val);
-                          setSignatureColor(val === 'transparent' ? '#222222' : '#ffffff');
-                        }}
-                        options={[
-                          { value: 'transparent', label: '透明原图', icon: <Scan size={13} strokeWidth={1.75} /> },
-                          { value: 'blur', label: '模糊背景', icon: <Maximize size={13} strokeWidth={1.75} /> },
-                        ]}
-                     />
-
-                     <AnimatePresence initial={false}>
-                     {bgStyle === 'blur' && (
-                        <motion.div
-                          key="polaroid-blur-settings"
-                          initial={{ opacity: 0, height: 0 }}
-                          animate={{ opacity: 1, height: 'auto' }}
-                          exit={{ opacity: 0, height: 0 }}
-                          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                          className="overflow-hidden"
-                        >
-                        <div className="space-y-5 pt-2">
+                  {/* 背景与布局（仅模糊背景模式显示） */}
+                  <AnimatePresence initial={false}>
+                  {bgStyle === 'blur' && (
+                    <motion.div
+                      key="polaroid-blur-section"
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }}
+                      transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                      className="overflow-hidden"
+                    >
+                      <CollapsibleSection title="背景与布局" isDark={isDark} contentClassName="pt-3 space-y-4">
+                        <div className="space-y-5">
                            <div className={`text-xs font-bold ${theme.textMain} opacity-75`}>
                               背景设置
                            </div>
@@ -2131,10 +2344,10 @@ const PolaroidFrameGenerator: React.FC<PolaroidFrameGeneratorProps> = ({ onBack,
                               </div>
                            </div>
                         </div>
-                        </motion.div>
-                     )}
-                     </AnimatePresence>
-                  </CollapsibleSection>
+                      </CollapsibleSection>
+                    </motion.div>
+                  )}
+                  </AnimatePresence>
               </div>
            </aside>
 

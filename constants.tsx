@@ -23,6 +23,7 @@ import {
   Grip,
   ArrowLeftRight,
   Film,
+  SunMedium,
   LucideProps
 } from 'lucide-react';
 import { ToolItem, ProfileConfig } from './types';
@@ -154,6 +155,14 @@ export const TOOLS_LIST: ToolItem[] = [
     url: '#',
     icon: Grip,
     tags: ['Dots', 'Visual']
+  },
+  {
+    id: '17',
+    title: '蓝晒制版工具',
+    description: '移植自 CyanotypeStudio 的数字化蓝晒负片校准与制版工作台，支持 101 档色靶采样、数据修点、晒相灯补正、四色增密试配、叠片套准与 CMYK PDF/TIFF 导出。',
+    url: '#',
+    icon: SunMedium,
+    tags: ['Cyanotype', 'Negative', 'Print']
   },
   {
     id: '13',
