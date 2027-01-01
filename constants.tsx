@@ -93,6 +93,14 @@ export const TOOLS_LIST: ToolItem[] = [
     tags: ['Photo', 'Wallpaper']
   },
   {
+    id: '18',
+    title: '年度拼图编辑器',
+    description: '批量上传照片并基于 CIELAB 色彩空间二维全局优化排布为 20×20 渐变照片墙，自动排除白框干扰、仅调整位置不调色不裁切。',
+    url: '#',
+    icon: LayoutGrid,
+    tags: ['Photo', 'Collage', 'CIELAB']
+  },
+  {
     id: '8',
     title: '胶片倒易率计算器',
     description: '计算长曝光下胶片的倒易律失效补偿时间，内置计时器。',

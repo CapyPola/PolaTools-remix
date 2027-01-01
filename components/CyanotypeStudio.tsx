@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { Reorder } from 'framer-motion';
+import { AnimatePresence, motion, Reorder } from 'framer-motion';
 import {
   ArrowLeft,
   Upload,
@@ -21,6 +21,7 @@ import {
   glassPanelStyle,
   glassPreviewStyle,
   glassHeaderStyle,
+  glassFloatingBtnStyle,
   glassFullscreenBackdropStyle,
   FULLSCREEN_CLOSE_BTN_CLASS,
   fullscreenContentAnimClass,
@@ -234,6 +235,7 @@ const CyanotypeStudio: React.FC<CyanotypeStudioProps> = ({
   const renderRafRef = useRef<number | null>(null);
   const swapRafRef = useRef<number | null>(null);
   const closePreviewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const theme = {
     bgItem: flatSurfaceClass(isDark),
@@ -246,9 +248,22 @@ const CyanotypeStudio: React.FC<CyanotypeStudioProps> = ({
     sliderCls: flatSliderClass(isDark),
   };
 
+  const dismissNotice = useCallback(() => {
+    if (noticeTimerRef.current) {
+      clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = null;
+    }
+    setStatusMsg(null);
+  }, []);
+
   const showNotice = useCallback((msg: string, type: 'error' | 'info' = 'info') => {
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
     setStatusMsg(msg);
     setNoticeType(type);
+    noticeTimerRef.current = setTimeout(() => {
+      noticeTimerRef.current = null;
+      setStatusMsg(null);
+    }, 3000);
   }, []);
 
   useEffect(() => {
@@ -273,13 +288,14 @@ const CyanotypeStudio: React.FC<CyanotypeStudioProps> = ({
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [activeId, isDesktopViewport, statusMsg]);
+  }, [activeId, isDesktopViewport]);
 
   useEffect(() => {
     return () => {
       if (renderRafRef.current !== null) cancelAnimationFrame(renderRafRef.current);
       if (swapRafRef.current !== null) cancelAnimationFrame(swapRafRef.current);
       if (closePreviewTimerRef.current) clearTimeout(closePreviewTimerRef.current);
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
       itemsRef.current.forEach((it) => {
         if (it.sourceUrl.startsWith('blob:')) URL.revokeObjectURL(it.sourceUrl);
       });
@@ -1537,65 +1553,86 @@ const CyanotypeStudio: React.FC<CyanotypeStudioProps> = ({
           />
 
           <div className="relative z-10 flex-1 min-h-0 flex flex-col">
-            {embedded && (
-              <div className="flex items-center justify-between px-3 pt-[calc(0.65rem+env(safe-area-inset-top,0px))] pb-1.5 lg:px-8 lg:pt-6 lg:pb-2 shrink-0 gap-2">
-                <span className={`text-xs font-semibold tracking-wide ${theme.textMain} opacity-70`}>
-                  蓝晒制版预览{items.length > 0 ? ` (${items.length})` : ''}
-                </span>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={clearAllItems}
-                    disabled={items.length === 0}
-                    className={`h-8 px-3 rounded-[8px] font-medium text-xs inline-flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed ${theme.btnBg}`}
-                  >
-                    <Trash2 size={13} />
-                    <span>清空</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleExport}
-                    disabled={items.length === 0 || isExporting || (studioMode === 'stack' && Boolean(stackValidationError))}
-                    className={`h-8 px-3.5 rounded-[8px] font-medium text-xs inline-flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed ${theme.primaryBtn}`}
-                  >
-                    {isExporting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-                    <span>
-                      {studioMode === 'stack'
-                        ? '导出叠片 PDF'
-                        : exportFmt === 'pdf'
-                          ? '导出 PDF'
-                          : exportFmt === 'tiff'
-                            ? '导出 TIFF'
-                            : '下载估样'}
-                    </span>
-                  </button>
+            <div className="relative z-30 shrink-0">
+              {embedded && (
+                <div className="flex items-center justify-between px-3 pt-[calc(0.65rem+env(safe-area-inset-top,0px))] pb-1.5 lg:px-8 lg:pt-6 lg:pb-2 gap-2">
+                  <span className={`text-xs font-semibold tracking-wide ${theme.textMain} opacity-70`}>
+                    蓝晒制版预览{items.length > 0 ? ` (${items.length})` : ''}
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={clearAllItems}
+                      disabled={items.length === 0}
+                      className={`h-8 px-3 rounded-[8px] font-medium text-xs inline-flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed ${theme.btnBg}`}
+                    >
+                      <Trash2 size={13} />
+                      <span>清空</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleExport}
+                      disabled={items.length === 0 || isExporting || (studioMode === 'stack' && Boolean(stackValidationError))}
+                      className={`h-8 px-3.5 rounded-[8px] font-medium text-xs inline-flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed ${theme.primaryBtn}`}
+                    >
+                      {isExporting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+                      <span>
+                        {studioMode === 'stack'
+                          ? '导出叠片 PDF'
+                          : exportFmt === 'pdf'
+                            ? '导出 PDF'
+                            : exportFmt === 'tiff'
+                              ? '导出 TIFF'
+                              : '下载估样'}
+                      </span>
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {statusMsg && (
-              <div
-                className={`mx-3 mb-2 lg:mx-8 lg:mt-2 lg:mb-0 px-3.5 py-2.5 rounded-xl text-xs font-medium flex items-center justify-between gap-3 border shrink-0 ${
-                  noticeType === 'error'
-                    ? isDark
-                      ? 'bg-red-500/15 border-red-400/30 text-red-200'
-                      : 'bg-red-500/10 border-red-500/25 text-red-700'
-                    : isDark
-                      ? 'bg-white/10 border-white/15 text-white/90'
-                      : 'bg-black/[0.05] border-black/10 text-[#141416]'
-                }`}
-              >
-                <span>{statusMsg}</span>
-                <button
-                  type="button"
-                  onClick={() => setStatusMsg(null)}
-                  className="shrink-0 opacity-70 hover:opacity-100"
-                  aria-label="关闭提示"
-                >
-                  <X size={14} />
-                </button>
+              {/* 3s auto-dismiss frosted-glass floating toast directly below the download bar */}
+              <div className="pointer-events-none absolute top-full right-3 lg:right-8 pt-1.5 flex justify-end max-w-[calc(100%-1.5rem)] lg:max-w-md">
+                <AnimatePresence>
+                  {statusMsg && (
+                    <motion.div
+                      key={statusMsg}
+                      initial={{ opacity: 0, y: -8, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -6, scale: 0.96 }}
+                      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                      style={{
+                        ...glassFloatingBtnStyle(isDark),
+                        ...(noticeType === 'error'
+                          ? {
+                              borderColor: isDark ? 'rgba(248, 113, 113, 0.42)' : 'rgba(220, 38, 38, 0.32)',
+                              backgroundColor: isDark ? 'rgba(69, 20, 20, 0.56)' : 'rgba(254, 242, 242, 0.78)',
+                            }
+                          : undefined),
+                      }}
+                      className={`pointer-events-auto px-3 py-2 rounded-[10px] text-[11px] font-medium flex items-center gap-2 ${
+                        noticeType === 'error'
+                          ? isDark
+                            ? 'text-red-200'
+                            : 'text-red-700'
+                          : isDark
+                            ? 'text-white/92'
+                            : 'text-[#141416]'
+                      }`}
+                    >
+                      <span className="leading-snug">{statusMsg}</span>
+                      <button
+                        type="button"
+                        onClick={dismissNotice}
+                        className="shrink-0 opacity-65 hover:opacity-100 transition-opacity"
+                        aria-label="关闭提示"
+                      >
+                        <X size={13} />
+                      </button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
-            )}
+            </div>
 
             {/* Main Preview Canvas Stage */}
             {!activeItem ? (

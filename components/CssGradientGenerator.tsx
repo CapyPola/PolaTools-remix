@@ -1,11 +1,12 @@
-import React, { useState } from 'react';
-import { ArrowLeft, Copy, RefreshCw, Trash2, Check, Code, Settings, Zap, Palette } from 'lucide-react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { ArrowLeft, Copy, RefreshCw, Trash2, Check, Zap, Palette, Link2 } from 'lucide-react';
 import {
   glassPanelStyle,
   glassPreviewStyle,
   glassHeaderStyle,
   flatSurfaceClass,
   flatSliderClass,
+  flatInputClass,
   flatSecondaryBtnClass,
   flatDividerClass,
   UNIFIED_SETTINGS_WIDTH,
@@ -14,14 +15,18 @@ import { LiquidSegmented } from './LiquidSegmented';
 import { GlassSwitch } from './GlassSwitch';
 import { GlassColorPicker } from './GlassColorPicker';
 import { CollapsibleSection } from './CollapsibleSection';
+import { InteractiveColorWheel } from './InteractiveColorWheel';
 import { useCachedState } from '../utils/toolCache';
+import {
+  SharedColorStop,
+  SharedGradientType,
+  LATEST_GRADIENT_CODE_KEY,
+  decodeGradientCode,
+  encodeGradientCode,
+  normalizeHex,
+} from '../utils/gradientCodeCodec';
 
-interface ColorStop {
-  id: string;
-  color: string;
-  offset: number;
-}
-
+type ColorStop = SharedColorStop;
 type FormatOption = 'hex' | 'rgb' | 'rgba';
 
 const INITIAL_STOPS: ColorStop[] = [
@@ -30,10 +35,13 @@ const INITIAL_STOPS: ColorStop[] = [
 ];
 
 const CssGradientGenerator: React.FC<{ onBack: () => void; isDark: boolean; embedded?: boolean }> = ({ onBack, isDark, embedded = false }) => {
-  const [type, setType] = useCachedState<'linear' | 'radial'>('gradient:type', 'linear');
+  const [type, setType] = useCachedState<SharedGradientType>('gradient:type', 'linear');
   const [angle, setAngle] = useCachedState<number>('gradient:angle', 135);
   const [stops, setStops] = useCachedState<ColorStop[]>('gradient:stops', INITIAL_STOPS);
   const [copied, setCopied] = useState(false);
+  const [codeCopied, setCodeCopied] = useState(false);
+  const [importCode, setImportCode] = useState('');
+  const [codeFeedback, setCodeFeedback] = useState<{ msg: string; error?: boolean } | null>(null);
   const [colorFormat, setColorFormat] = useCachedState<FormatOption>('gradient:format', 'hex');
   const [isAnimated, setIsAnimated] = useCachedState<boolean>('gradient:animated', false);
   const [animationSpeed, setAnimationSpeed] = useCachedState<number>('gradient:speed', 15);
@@ -41,6 +49,7 @@ const CssGradientGenerator: React.FC<{ onBack: () => void; isDark: boolean; embe
   const divider = flatDividerClass(isDark);
   const surface = flatSurfaceClass(isDark);
   const sliderCls = flatSliderClass(isDark);
+  const inputCls = flatInputClass(isDark);
   const secondaryBtn = flatSecondaryBtnClass(isDark);
 
   const theme = {
@@ -52,19 +61,88 @@ const CssGradientGenerator: React.FC<{ onBack: () => void; isDark: boolean; embe
     codeText: isDark ? 'text-sky-200' : 'text-[#141416]',
   };
 
+  // Deterministic unique recognition code linked with 年度拼图编辑器
+  const uniqueCode = useMemo(() => encodeGradientCode({ type, angle, stops }), [type, angle, stops]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LATEST_GRADIENT_CODE_KEY, uniqueCode);
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [uniqueCode]);
+
   const formatColor = (hex: string, format: FormatOption): string => {
-    if (format === 'hex') return hex;
-    const r = parseInt(hex.slice(1, 3), 16);
-    const g = parseInt(hex.slice(3, 5), 16);
-    const b = parseInt(hex.slice(5, 7), 16);
+    const norm = normalizeHex(hex);
+    if (format === 'hex') return norm;
+    const r = parseInt(norm.slice(1, 3), 16);
+    const g = parseInt(norm.slice(3, 5), 16);
+    const b = parseInt(norm.slice(5, 7), 16);
     return format === 'rgb' ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, 1)`;
   };
 
-  const getBackgroundCss = () => {
+  const currentBgCss = useMemo(() => {
     const sortedStops = [...stops].sort((a, b) => a.offset - b.offset);
     const stopStr = sortedStops.map(s => `${formatColor(s.color, colorFormat)} ${s.offset}%`).join(', ');
-    return type === 'linear' ? `linear-gradient(${angle}deg, ${stopStr})` : `radial-gradient(circle, ${stopStr})`;
-  };
+    if (type === 'radial') return `radial-gradient(circle, ${stopStr})`;
+    if (type === 'conic') return `conic-gradient(from ${angle}deg, ${stopStr})`;
+    return `linear-gradient(${angle}deg, ${stopStr})`;
+  }, [stops, colorFormat, type, angle]);
+
+  const getBackgroundCss = () => currentBgCss;
+
+  // Ref-driven double-buffered crossfade (identical to AnnualCollageEditor):
+  // incoming layer snaps to opacity 0 on top, then smoothly glides to 1 over the opaque outgoing layer
+  const gradLayerARef = useRef<HTMLDivElement>(null);
+  const gradLayerBRef = useRef<HTMLDivElement>(null);
+  const activeGradLayerRef = useRef<'A' | 'B'>('A');
+  const prevBgRef = useRef<string | null>(null);
+  const gradSwapRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const elA = gradLayerARef.current;
+    const elB = gradLayerBRef.current;
+    if (!elA || !elB) return;
+
+    if (prevBgRef.current === null) {
+      elA.style.background = currentBgCss;
+      elA.style.opacity = '1';
+      elA.style.zIndex = '2';
+      elB.style.opacity = '0';
+      elB.style.zIndex = '1';
+      prevBgRef.current = currentBgCss;
+      return;
+    }
+
+    if (currentBgCss === prevBgRef.current) return;
+    prevBgRef.current = currentBgCss;
+
+    const incoming = activeGradLayerRef.current === 'A' ? elB : elA;
+    const outgoing = activeGradLayerRef.current === 'A' ? elA : elB;
+
+    if (gradSwapRafRef.current !== null) cancelAnimationFrame(gradSwapRafRef.current);
+
+    incoming.style.transition = 'none';
+    incoming.style.background = currentBgCss;
+    incoming.style.opacity = '0';
+    incoming.style.zIndex = '2';
+    outgoing.style.transition = 'none';
+    outgoing.style.opacity = '1';
+    outgoing.style.zIndex = '1';
+
+    gradSwapRafRef.current = requestAnimationFrame(() => {
+      incoming.style.transition = 'opacity 420ms cubic-bezier(0.22, 1, 0.36, 1)';
+      incoming.style.opacity = '1';
+      activeGradLayerRef.current = activeGradLayerRef.current === 'A' ? 'B' : 'A';
+      gradSwapRafRef.current = null;
+    });
+  }, [currentBgCss]);
+
+  useEffect(() => {
+    return () => {
+      if (gradSwapRafRef.current !== null) cancelAnimationFrame(gradSwapRafRef.current);
+    };
+  }, []);
 
   const getFullCode = () => {
     const bg = getBackgroundCss();
@@ -74,7 +152,7 @@ const CssGradientGenerator: React.FC<{ onBack: () => void; isDark: boolean; embe
 
   const handleAddStop = () => {
     if (stops.length >= 5) return;
-    setStops([...stops, { id: Math.random().toString(36).substr(2, 9), color: '#ffffff', offset: 50 }].sort((a, b) => a.offset - b.offset));
+    setStops([...stops, { id: Math.random().toString(36).slice(2, 11), color: '#ffffff', offset: 50 }].sort((a, b) => a.offset - b.offset));
   };
 
   const handleRemoveStop = (id: string) => {
@@ -88,15 +166,43 @@ const CssGradientGenerator: React.FC<{ onBack: () => void; isDark: boolean; embe
 
   const handleRandomize = () => {
     const randomColor = () => '#' + Math.floor(Math.random()*16777215).toString(16).padStart(6, '0');
-    setAngle(Math.floor(Math.random() * 360));
-    setStops([{ id: '1', color: randomColor(), offset: 0 }, { id: '2', color: randomColor(), offset: 100 }]);
-    setType(Math.random() > 0.5 ? 'linear' : 'radial');
+    if (type !== 'radial') {
+      setAngle(Math.floor(Math.random() * 360));
+    }
+    setStops([
+      { id: '1', color: randomColor(), offset: 0 },
+      { id: '2', color: randomColor(), offset: 50 },
+      { id: '3', color: randomColor(), offset: 100 },
+    ]);
   };
 
   const copyToClipboard = () => {
     navigator.clipboard.writeText(getFullCode());
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const copyUniqueCode = () => {
+    navigator.clipboard.writeText(uniqueCode);
+    setCodeCopied(true);
+    setCodeFeedback({ msg: '识别码已复制，可粘贴到年度拼图编辑器', error: false });
+    setTimeout(() => setCodeCopied(false), 2000);
+    setTimeout(() => setCodeFeedback(null), 3000);
+  };
+
+  const applyImportCode = () => {
+    const parsed = decodeGradientCode(importCode);
+    if (!parsed) {
+      setCodeFeedback({ msg: '识别码格式无效（示例：PG-L135-...）', error: true });
+      setTimeout(() => setCodeFeedback(null), 3000);
+      return;
+    }
+    setType(parsed.type);
+    setAngle(parsed.angle);
+    setStops(parsed.stops.slice(0, 5));
+    setImportCode('');
+    setCodeFeedback({ msg: '已加载识别码渐变配色', error: false });
+    setTimeout(() => setCodeFeedback(null), 2500);
   };
 
   const panelStyle = glassPanelStyle(isDark);
@@ -141,19 +247,20 @@ const CssGradientGenerator: React.FC<{ onBack: () => void; isDark: boolean; embe
             >
                <div className="flex-1 overflow-y-auto mobile-no-scrollbar custom-scrollbar p-4 md:px-5 md:pt-5 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:pb-5 space-y-4">
                   <CollapsibleSection title="基础设置" isDark={isDark} noDivider contentClassName="pt-3 space-y-4">
-                      <LiquidSegmented
+                      <LiquidSegmented<SharedGradientType>
                         value={type}
                         onChange={setType}
                         isDark={isDark}
                         options={[
                           { value: 'linear', label: '线性渐变' },
                           { value: 'radial', label: '径向渐变' },
+                          { value: 'conic', label: '圆形渐变' },
                         ]}
                       />
 
                       <div className={`space-y-3 transition-opacity ${type === 'radial' ? 'opacity-30 pointer-events-none' : 'opacity-100'}`}>
                         <div className={`flex justify-between text-xs ${theme.textMuted}`}>
-                          <span>角度</span>
+                          <span>{type === 'conic' ? '起始角度' : '角度'}</span>
                           <span className={`${theme.textHighlight} font-mono tabular-nums`}>{angle}°</span>
                         </div>
                         <input
@@ -180,22 +287,21 @@ const CssGradientGenerator: React.FC<{ onBack: () => void; isDark: boolean; embe
                           />
                         </div>
 
-                        {isAnimated && (
-                          <div className="space-y-3">
-                            <div className={`flex justify-between text-xs ${theme.textMuted}`}>
-                              <span>动画速度</span>
-                              <span className={`${theme.textHighlight} font-mono tabular-nums`}>{animationSpeed}s</span>
-                            </div>
-                            <input
-                              type="range"
-                              min="3"
-                              max="60"
-                              value={animationSpeed}
-                              onChange={(e) => setAnimationSpeed(parseInt(e.target.value))}
-                              className={sliderCls}
-                            />
+                        <div className={`space-y-3 transition-opacity duration-200 ${isAnimated ? 'opacity-100' : 'opacity-35 pointer-events-none'}`}>
+                          <div className={`flex justify-between text-xs ${theme.textMuted}`}>
+                            <span>动画速度</span>
+                            <span className={`${theme.textHighlight} font-mono tabular-nums`}>{animationSpeed}s</span>
                           </div>
-                        )}
+                          <input
+                            type="range"
+                            min="3"
+                            max="60"
+                            disabled={!isAnimated}
+                            value={animationSpeed}
+                            onChange={(e) => setAnimationSpeed(parseInt(e.target.value))}
+                            className={sliderCls}
+                          />
+                        </div>
                       </div>
                   </CollapsibleSection>
 
@@ -252,6 +358,72 @@ const CssGradientGenerator: React.FC<{ onBack: () => void; isDark: boolean; embe
                   </CollapsibleSection>
 
                   <CollapsibleSection
+                    title="交互式色轮"
+                    isDark={isDark}
+                    defaultOpen
+                    contentClassName="pt-3"
+                  >
+                    <InteractiveColorWheel
+                      stops={stops}
+                      onChangeStops={setStops}
+                      isDark={isDark}
+                    />
+                  </CollapsibleSection>
+
+                  <CollapsibleSection
+                    title="渐变唯一识别码"
+                    isDark={isDark}
+                    defaultOpen
+                    rightExtra={
+                      <span className={`inline-flex items-center gap-1 text-[10px] ${theme.textMuted}`}>
+                        <Link2 size={10} />
+                        联动拼图
+                      </span>
+                    }
+                    contentClassName="pt-3 space-y-2.5"
+                  >
+                    <div
+                      onClick={copyUniqueCode}
+                      className={`group relative ${surface} rounded-[9px] px-2.5 py-2 font-mono text-[10px] leading-snug ${theme.codeText} break-all cursor-pointer flex items-center justify-between gap-2 transition-colors ${isDark ? 'hover:bg-white/[0.09]' : 'hover:bg-black/[0.065]'}`}
+                      title="点击复制唯一识别码"
+                    >
+                      <span className="min-w-0 flex-1 select-all">{uniqueCode}</span>
+                      <span className={`shrink-0 p-1 rounded-[6px] ${secondaryBtn}`}>
+                        {codeCopied ? <Check size={12} /> : <Copy size={12} />}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={importCode}
+                        onChange={(e) => setImportCode(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') applyImportCode();
+                        }}
+                        placeholder="粘贴 PG-... 识别码导入"
+                        className={`flex-1 min-w-0 h-7 px-2.5 rounded-[7px] text-[10px] font-mono ${inputCls}`}
+                      />
+                      <button
+                        type="button"
+                        onClick={applyImportCode}
+                        className={`h-7 px-2.5 rounded-[7px] text-[10px] font-medium shrink-0 ${secondaryBtn}`}
+                      >
+                        导入
+                      </button>
+                    </div>
+
+                    {codeFeedback && (
+                      <p className={`text-[10px] leading-snug ${codeFeedback.error ? 'text-red-400' : 'text-emerald-500'}`}>
+                        {codeFeedback.msg}
+                      </p>
+                    )}
+                    <p className={`text-[10px] leading-relaxed ${theme.textMuted}`}>
+                      复制此识别码并在「年度拼图编辑器」中输入，即可同步使用当前渐变色彩方案（已自动保存供一键读取）。
+                    </p>
+                  </CollapsibleSection>
+
+                  <CollapsibleSection
                     title="代码输出"
                     isDark={isDark}
                     rightExtra={copied ? <span className="text-[11px] text-emerald-500 font-medium">已复制</span> : undefined}
@@ -291,15 +463,24 @@ const CssGradientGenerator: React.FC<{ onBack: () => void; isDark: boolean; embe
                </div>
             </aside>
 
-            {/* RIGHT: Full-bleed edge-to-edge Preview (no border radius, no margin/padding) */}
+            {/* RIGHT: Full-bleed edge-to-edge Preview (smooth double-buffered gradient crossfade) */}
             <div
               className="w-full lg:flex-1 flex flex-col min-h-[280px] lg:h-full relative order-1 lg:order-2 rounded-none p-0 border-0 overflow-hidden"
               style={glassPreviewStyle(isDark)}
             >
-              <div
-                className={`relative w-full h-full min-h-[280px] rounded-none border-0 ${isAnimated ? 'animate-gradient' : ''}`}
-                style={{ background: getBackgroundCss() }}
-              >
+              <div className="relative w-full h-full min-h-[280px] rounded-none border-0 overflow-hidden">
+                <div
+                  ref={gradLayerARef}
+                  aria-hidden="true"
+                  className={`absolute inset-0 ${isAnimated ? 'animate-gradient' : ''}`}
+                  style={{ opacity: 1, zIndex: 2 }}
+                />
+                <div
+                  ref={gradLayerBRef}
+                  aria-hidden="true"
+                  className={`absolute inset-0 ${isAnimated ? 'animate-gradient' : ''}`}
+                  style={{ opacity: 0, zIndex: 1 }}
+                />
                 {embedded && (
                   <button
                     type="button"

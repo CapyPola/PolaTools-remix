@@ -10,6 +10,7 @@ export interface MobileQueueItem {
   name: string;
   badgeText?: string;
   bottomLabel?: string;
+  dimmed?: boolean;
 }
 
 interface MobileDraggableQueueProps {
@@ -517,9 +518,9 @@ export const MobileDraggableQueue: React.FC<MobileDraggableQueueProps> = ({
                             alt={item.name}
                             decoding="async"
                             draggable={false}
-                            className={`w-full h-full pointer-events-none select-none ${
+                            className={`w-full h-full pointer-events-none select-none transition-all ${
                               imageFit === 'contain' ? 'object-contain p-0.5' : 'object-cover'
-                            }`}
+                            } ${item.dimmed ? 'grayscale opacity-40' : ''}`}
                           />
                           <span className="pointer-events-none absolute top-0.5 left-0.5 bg-black/65 text-white text-[8px] font-bold font-mono leading-none px-1 py-0.5 rounded-[4px]">
                             {item.badgeText ?? idx + 1}

@@ -2584,8 +2584,8 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                               ]}
                             />
 
-                            {/* 紧凑且高度一致的容器，减少留白并确保两页切换不跳动 */}
-                            <div className="h-[188px] lg:h-[174px] flex flex-col justify-between overflow-hidden">
+                            {/* 紧凑且高度一致的容器，减少留白并确保两页切换不跳动；留出 overflow 空间避免选中色块边框截断 */}
+                            <div className="h-[188px] lg:h-[174px] flex flex-col justify-between overflow-visible">
                               {gridBgMode === 'solid' ? (
                                 <>
                                   <div className="space-y-2.5 pt-0.5">
@@ -2597,7 +2597,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                                         isDark={isDark}
                                       />
                                     </div>
-                                    <div className="grid grid-cols-6 gap-1.5">
+                                    <div className="grid grid-cols-6 gap-1.5 px-0.5 py-0.5">
                                       {[
                                         '#f4f4f2', '#ffffff', '#ebe6dc', '#d8d2c5', '#f3e6e4', '#e3ebe6',
                                         '#141416', '#1f242d', '#2b2123', '#252d28', '#3a332c', '#000000',
@@ -2610,7 +2610,7 @@ const PolaroidBackgroundGenerator: React.FC<PolaroidBackgroundGeneratorProps> = 
                                             onClick={() => setGridBgColor(swatch)}
                                             className={`h-7 rounded-[7px] border transition-transform active:scale-95 ${
                                               isSwActive
-                                                ? isDark ? 'border-white scale-105 shadow-sm' : 'border-[#141416] scale-105 shadow-sm'
+                                                ? isDark ? 'border-white scale-105 shadow-sm z-10 relative' : 'border-[#141416] scale-105 shadow-sm z-10 relative'
                                                 : isDark ? 'border-white/15 opacity-80 hover:opacity-100' : 'border-black/15 opacity-80 hover:opacity-100'
                                             }`}
                                             style={{ backgroundColor: swatch }}
